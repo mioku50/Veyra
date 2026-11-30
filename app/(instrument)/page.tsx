@@ -5,9 +5,9 @@
 
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ConnectAgent } from "@/components/home/connect-agent";
-import { EndpointChecker } from "@/components/home/endpoint-checker";
+import { CheckReadoutSlot, CheckSession, EndpointChecker } from "@/components/home/endpoint-checker";
 import { NovaReturnBanner } from "@/components/home/nova-return-banner";
+import { IntegrationTabs } from "@/components/instrument/integration-tabs";
 import { getCachedArcOfferIndexSummary } from "@/lib/discovery/arc-offer-summary-cache";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
 import { HOME_DESCRIPTION, HOME_HEADLINE, HOME_TITLE } from "@/lib/home-metadata";
@@ -43,23 +43,44 @@ export default async function HomePage() {
   const summary = await getCachedArcOfferIndexSummary();
 
   return (
-    <main className="mx-auto w-full max-w-4xl space-y-8 px-4 py-8 sm:px-6 sm:py-10">
+    <main className="ins-wrap ins-home">
       <NovaReturnBanner />
 
-      <header className="space-y-3">
-        <p className="text-xs font-medium uppercase tracking-[0.16em] text-sky-300">
-          Arc Mainnet · Free x402 preflight
-        </p>
-        <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-          {HOME_HEADLINE}.
-        </h1>
-        <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-          Inspect an endpoint&rsquo;s live HTTP 402 payment challenge, USDC price, and payee on Arc
-          Mainnet before sending funds.
-        </p>
-      </header>
+      <CheckSession>
+        <section className="ins-hero" id="check" aria-labelledby="home-headline">
+          <div className="ins-hero-copy">
+            <p className="ins-label">§01 — Free x402 preflight · Arc Mainnet</p>
+            <h1 id="home-headline">{HOME_HEADLINE}.</h1>
+            <p className="ins-lede">
+              One unpaid probe reads the live HTTP 402 challenge (network, USDC price, payee, method) and compares
+              it with the catalogue and with Veyra&rsquo;s saved checks. You get PASS or BLOCK, with every condition
+              it evaluated.
+            </p>
+            <ol className="ins-steps" aria-label="How the check works">
+              <li>
+                <b>Probe</b>One request, no payment header.
+              </li>
+              <li>
+                <b>Read the 402</b>Network, price, payee, method.
+              </li>
+              <li>
+                <b>Compare</b>Catalogue and Veyra&rsquo;s saved checks.
+              </li>
+              <li>
+                <b>Answer</b>PASS, or BLOCK with the codes.
+              </li>
+            </ol>
+          </div>
+          <div className="ins-hero-tool">
+            <EndpointChecker maxBudget={TRUST_API_MAX_BUDGET_USDC} />
+            <IntegrationTabs maxBudget={TRUST_API_MAX_BUDGET_USDC} />
+          </div>
+        </section>
 
-      <EndpointChecker maxBudget={TRUST_API_MAX_BUDGET_USDC} />
+        <section id="readout" className="ins-sec" aria-label="Readout">
+          <CheckReadoutSlot maxBudget={TRUST_API_MAX_BUDGET_USDC} />
+        </section>
+      </CheckSession>
 
       <section
         aria-labelledby="arc-index-metrics-heading"
@@ -123,8 +144,6 @@ export default async function HomePage() {
           Refreshed every 10 minutes from unpaid endpoint checks. No USDC is spent and delivery is not tested.
         </p>
       </section>
-
-      <ConnectAgent />
 
       <footer className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/10 pt-5 text-sm">
         <Link href="/check" className="font-medium text-primary underline-offset-4 hover:underline">

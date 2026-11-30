@@ -1,0 +1,399 @@
+/**
+ * Copyright 2026 Veyra
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Every sentence the readout prints, in one place, so the copy rules can be
+ * tested over it: PASS means "no concrete reason not to pay was found", never
+ * an endorsement; Veyra never pays and never holds funds; a measurement that
+ * did not run says so.
+ *
+ * Pure functions over a ReadoutView. No React, no imports outside this
+ * folder, so the node tests load it directly.
+ */
+
+import { formatUsdc6 } from "./format.ts";
+import {
+  LEGACY_NOT_REPORTED,
+  findCheck,
+  payeeStatus,
+  rowStatus,
+  type ConditionStatus,
+  type NoAnswerView,
+  type ReadoutView,
+} from "./verdict-view.ts";
+
+export const HEADLINE = {
+  pass: "No concrete reason not to pay.",
+  block: "Do not pay.",
+} as const;
+
+export const NO_ANSWER_HEADLINE = "No answer.";
+
+export const STAMP_WORD = { pass: "PASS", block: "BLOCK" } as const;
+
+/** The fixed box under every readout. */
+export const PASS_DOES_NOT_MEAN = [
+  "It is not an endorsement of the seller.",
+  "Delivery after payment is not tested.",
+  "Veyra never pays and never holds funds. You sign every payment in your own x402 client.",
+] as const;
+
+export const NEXT_IF_YOU_PAY_TITLE = "If you decide to pay";
+export const NEXT_IF_YOU_PAY_BODY = "Use your own x402 client under your own rules. Veyra never pays and never holds funds.";
+export const NEXT_IF_YOU_PAY =
+  "If you decide to pay: use your own x402 client under your own rules. Veyra never pays and never holds funds.";
+
+/** One plain sentence per block condition, said as what was checked. */
+export const CONDITION_SENTENCE: Record<string, string> = {
+  endpoint_unreachable: "The endpoint must answer the unpaid probe.",
+  no_402_response: "The endpoint must answer with HTTP 402 Payment Required.",
+  challenge_unparseable: "The 402 challenge must be a readable x402 offer.",
+  critical_failure: "The probe must not hit a critical protocol failure.",
+  arc_mainnet_usdc_missing: "The offer must include USDC on Arc Mainnet (eip155:5042).",
+  multiple_arc_offers: "The challenge must carry exactly one Arc USDC offer, so there is one payee and one price.",
+  over_budget: "The quoted price must be within your budget.",
+  payto_differs_from_catalog: "The live payee must match the payee in the catalogue listing.",
+  payto_differs_from_last_check: "The live payee must match the payee from Veyra's last saved check.",
+};
+
+/** What a tripped condition means for the caller. */
+export const TRIPPED_SENTENCE: Record<string, string> = {
+  endpoint_unreachable: "The endpoint did not answer the unpaid probe.",
+  no_402_response: "The endpoint did not answer with HTTP 402 Payment Required.",
+  challenge_unparseable: "The 402 challenge could not be read as an x402 offer.",
+  critical_failure: "The probe hit a critical protocol failure.",
+  arc_mainnet_usdc_missing: "There is no usable USDC offer on Arc Mainnet.",
+  multiple_arc_offers: "The challenge carries more than one Arc USDC offer, so the payee or the price is ambiguous.",
+  over_budget: "The quoted price is above your budget.",
+  payto_differs_from_catalog: "The live payee is not the payee in the catalogue listing.",
+  payto_differs_from_last_check: "The live payee is not the payee Veyra saw at its last saved check.",
+};
+
+/** Why a condition was not measured. */
+export const REASON_LABEL: Record<string, string> = {
+  no_catalog_reference: "no catalogue payee to compare with",
+  no_saved_check: "no saved check to compare with",
+  reference_unavailable: "reference lookup failed",
+  precondition_failed: "an earlier condition tripped",
+  price_unknown: "price quoted per request",
+  not_applicable: "not applicable",
+  [LEGACY_NOT_REPORTED]: "not reported by the API",
+};
+
+export const STATUS_LABEL: Record<ConditionStatus, string> = {
+  clear: "clear",
+  tripped: "tripped",
+  not_reported: "not reported",
+};
+
+export const LEGEND = {
+  clear: "evaluated, did not trip.",
+  tripped: "stops the payment.",
+  not_reported: "not measured on this check; the cell says why. It is not a pass of that condition.",
+} as const;
+
+const REFERENCE_SOURCE: Record<string, string> = {
+  arc_offer_index: "catalogue listing",
+  arc_offer_checks: "last saved check",
+  x402_endpoint_observations: "earlier observation",
+  caller_budget: "your budget",
+  arc_mainnet: "Arc Mainnet USDC",
+};
+
+export function referenceSourceLabel(source: string): string {
+  return REFERENCE_SOURCE[source] ?? source.replaceAll("_", " ");
+}
+
+export function reasonLabel(reason: string | null): string {
+  if (!reason) return "not reported";
+  return REASON_LABEL[reason] ?? reason.replaceAll("_", " ");
+}
+
+export function headline(view: ReadoutView): string {
+  return HEADLINE[view.result];
+}
+
+export function trippedCodes(view: ReadoutView): string[] {
+  return view.checks.filter((check) => check.status === "tripped").map((check) => check.code);
+}
+
+/** "0 / N block conditions tripped". N always comes from the check list. */
+export function tallyLine(view: ReadoutView): string {
+  return `${view.summary.tripped} / ${view.summary.total} block conditions tripped`;
+}
+
+/** "Evaluated x / N · y not reported". */
+export function evaluatedLine(view: ReadoutView): string {
+  const evaluated = view.summary.clear + view.summary.tripped;
+  return `Evaluated ${evaluated} / ${view.summary.total} · ${view.summary.notReported} not reported`;
+}
+
+/** The plain sentences under the headline. */
+export function verdictSentences(view: ReadoutView): string[] {
+  if (view.result === "block") {
+    const sentences = trippedCodes(view).map((code) => TRIPPED_SENTENCE[code] ?? `Block condition ${code} tripped.`);
+    if (view.refusal) {
+      sentences.push(`Veyra answered HTTP ${view.httpStatus} with ${view.refusal.code}; the conditions after the first one that tripped were not measured.`);
+    }
+    if (sentences.length === 0) sentences.push("The API returned BLOCK.");
+    sentences.push("Your agent should stop before signing.");
+    return sentences;
+  }
+
+  const sentences: string[] = [];
+  const price = view.priceQuoted
+    ? "the price is within your budget"
+    : "the price is quoted per request, so the budget is enforced when you pay";
+  sentences.push(`The endpoint answered with an Arc USDC challenge and ${price}.`);
+  const payee = payeeStatus(view);
+  if (payee === "same") {
+    const compared = ["payto_differs_from_catalog", "payto_differs_from_last_check"]
+      .map((code) => findCheck(view, code))
+      .filter((check) => check?.status === "clear" && check.reference)
+      .map((check) => referenceSourceLabel(check!.reference!.source));
+    sentences.push(`The payee matches the ${compared.join(" and the ")}.`);
+  } else {
+    sentences.push("No payee change was reported, and no payee comparison ran on this check.");
+  }
+  return sentences;
+}
+
+export type MeasurementTone = "ok" | "tripped" | "not_reported" | "info";
+
+export type MeasurementRow = {
+  key: "reachability" | "challenge" | "network" | "price" | "payee" | "method";
+  field: string;
+  measured: string;
+  measuredSub: string | null;
+  compared: string;
+  comparedSub: string | null;
+  tone: MeasurementTone;
+  result: string;
+  /** The notes fold, linked from the challenge row. */
+  linksNotes?: boolean;
+};
+
+const RESULT_TEXT: Record<MeasurementTone, string> = {
+  ok: "✓ ok",
+  tripped: "✕ tripped",
+  not_reported: "○ not reported",
+  info: "— info",
+};
+
+const DASH = "—";
+
+/** The six labelled rows: field · measured live · compared with · result. */
+export function measurementRows(view: ReadoutView, budgetUsdc: number | null): MeasurementRow[] {
+  const probe = view.probe;
+  const offer = view.offer;
+  const reachTone: MeasurementTone = rowStatus(view, ["endpoint_unreachable", "no_402_response"]);
+  const reachCheck = findCheck(view, "endpoint_unreachable");
+  const statusCheck = findCheck(view, "no_402_response");
+  const challengeTone: MeasurementTone = rowStatus(view, ["challenge_unparseable", "critical_failure"]);
+  const challengeCheck = findCheck(view, "challenge_unparseable");
+  const networkTone: MeasurementTone = rowStatus(view, ["arc_mainnet_usdc_missing", "multiple_arc_offers"]);
+  const offersCheck = findCheck(view, "multiple_arc_offers");
+  const priceTone: MeasurementTone = rowStatus(view, ["over_budget"]);
+  const budget = view.budgetUsdc ?? budgetUsdc;
+
+  const reachability: MeasurementRow = {
+    key: "reachability",
+    field: "Reachability",
+    measured: probe?.httpStatus != null
+      ? `HTTP ${probe.httpStatus}`
+      : typeof statusCheck?.measured === "number"
+        ? `HTTP ${statusCheck.measured}`
+        : reachCheck?.measured != null ? String(reachCheck.measured) : DASH,
+    measuredSub: probe?.latencyMs != null ? `${probe.latencyMs} ms round trip` : null,
+    compared: "Must answer the probe with HTTP 402",
+    comparedSub: null,
+    tone: reachTone,
+    result: RESULT_TEXT[reachTone],
+  };
+
+  const gaps = view.notes.length;
+  const challenge: MeasurementRow = {
+    key: "challenge",
+    field: "402 challenge",
+    measured: probe?.challengeParseable === true
+      ? "parseable x402"
+      : probe?.challengeParseable === false
+        ? "not parseable"
+        : challengeCheck?.measured != null ? String(challengeCheck.measured) : DASH,
+    measuredSub: [
+      probe?.integrityScore != null ? `integrity ${probe.integrityScore}/100` : null,
+      gaps > 0 ? `${gaps} ${gaps === 1 ? "note" : "notes"}, see notes` : null,
+    ].filter(Boolean).join(" · ") || null,
+    compared: "Must be a valid x402 offer",
+    comparedSub: null,
+    tone: challengeTone,
+    result: RESULT_TEXT[challengeTone],
+    linksNotes: gaps > 0,
+  };
+
+  const network = offer?.network ?? view.network;
+  const offers = typeof offersCheck?.measured === "number" ? offersCheck.measured : null;
+  const networkRow: MeasurementRow = {
+    key: "network",
+    field: "Network",
+    measured: network ?? DASH,
+    measuredSub: [
+      network === "eip155:5042" ? "Arc Mainnet · USDC" : null,
+      offers !== null ? `${offers} Arc USDC ${offers === 1 ? "offer" : "offers"}` : null,
+    ].filter(Boolean).join(" · ") || null,
+    compared: offersCheck ? "One Arc Mainnet USDC offer" : "Arc Mainnet USDC option required",
+    comparedSub: null,
+    tone: networkTone,
+    result: RESULT_TEXT[networkTone],
+  };
+
+  const price = offer?.priceUsdc ?? view.priceUsdc;
+  const priceRow: MeasurementRow = {
+    key: "price",
+    field: "Price",
+    measured: !view.priceQuoted ? "quoted per request" : price !== null ? `${formatUsdc6(price)} USDC` : DASH,
+    measuredSub: !view.priceQuoted ? "0 on the empty probe" : null,
+    compared: budget !== null ? `Your budget ${formatUsdc6(budget)} USDC` : "Your budget (not reported)",
+    comparedSub: null,
+    tone: priceTone,
+    result: priceTone === "ok" ? "✓ within" : priceTone === "tripped" ? "✕ over budget" : RESULT_TEXT[priceTone],
+  };
+
+  const payee = payeeStatus(view);
+  const references = ["payto_differs_from_catalog", "payto_differs_from_last_check"].map((code) => {
+    const check = findCheck(view, code);
+    const name = code === "payto_differs_from_catalog" ? "Catalogue payee" : "Last saved check";
+    if (!check) return `${name}: not reported`;
+    if (check.status === "not_reported") return `${name}: ${reasonLabel(check.reason)}`;
+    if (check.status === "clear") return `${name}: ${check.reference ? "same" : "no difference reported"}`;
+    // A difference names the reference payee, so the reader sees both addresses.
+    const value = check.reference ? String(check.reference.value) : null;
+    return `${name}: differs${value ? ` (${value})` : ""}`;
+  });
+  const payeeTone: MeasurementTone = payee === "differs" ? "tripped" : payee === "same" ? "ok" : "not_reported";
+  const payeeRow: MeasurementRow = {
+    key: "payee",
+    field: "Payee",
+    measured: offer?.payTo ?? view.payTo ?? DASH,
+    measuredSub: null,
+    compared: "Catalogue payee and last saved check",
+    comparedSub: references.join(" · "),
+    tone: payeeTone,
+    result: payee === "differs" ? "✕ differs" : payee === "same" ? "✓ same" : "○ none reported",
+  };
+
+  const method: MeasurementRow = {
+    key: "method",
+    field: "Method",
+    measured: view.method ?? DASH,
+    measuredSub: null,
+    compared: "Method used for the probe",
+    comparedSub: null,
+    tone: "info",
+    result: RESULT_TEXT.info,
+  };
+
+  return [reachability, challenge, networkRow, priceRow, payeeRow, method];
+}
+
+/** "missing_input_schema" → "input schema missing" style labels for evidence dimensions. */
+export function humanise(value: string): string {
+  return value.replaceAll("_", " ").replaceAll("-", " ");
+}
+
+export type NextStep = { label: string; title: string; body: string };
+
+export function nextSteps(view: ReadoutView, expiry: string | null, expired: boolean): NextStep[] {
+  const first: NextStep = view.result === "pass"
+    ? { label: "Next · 1", title: NEXT_IF_YOU_PAY_TITLE, body: NEXT_IF_YOU_PAY_BODY }
+    : {
+      label: "Next · 1",
+      title: "Do not sign this payment",
+      body: "Stop before signing. Check again after the seller fixes the tripped condition, or pick another endpoint from the index. Veyra never pays and never holds funds.",
+    };
+  const upgradePrice = view.upgrade?.priceUsdc;
+  const second: NextStep = {
+    label: "Next · 2",
+    title: "Need more than one probe?",
+    body: upgradePrice != null
+      ? `Endpoint history, ${upgradePrice} USDC on Arc: latency, uptime, price and payee changes over time.`
+      : "Paid endpoint history on Arc: latency, uptime, price and payee changes over time.",
+  };
+  const third: NextStep = {
+    label: "Next · 3",
+    title: "Check again close to payment",
+    body: expiry
+      ? `A readout is valid for minutes, not hours; this one ${expired ? "expired" : "expires"} at ${expiry}.`
+      : "A readout is valid for minutes, not hours. Run the check again right before you pay.",
+  };
+  return [first, second, third];
+}
+
+/** Turn a verdict error code into words. Used for the form's own validation
+ *  too, so the field error and a server refusal read the same. */
+export function friendlyVerdictError(
+  code: string | null | undefined,
+  serverMessage: string | null | undefined,
+  maxBudget: number,
+  exampleUrl: string,
+): string {
+  switch (code) {
+    case "resource_required":
+    case "resource_not_a_url":
+      return `Enter a valid absolute HTTPS URL (for example, ${exampleUrl}).`;
+    case "resource_scheme_unsupported":
+      return "Only public HTTPS URLs are supported. Plain HTTP, localhost, and private network addresses cannot be checked.";
+    case "resource_credentials_unsupported":
+      return "Remove the user name and password from the URL. Veyra does not send credentials to an endpoint.";
+    case "method_unsupported":
+      return "Only GET and POST can be checked.";
+    case "arc_mainnet_not_offered":
+      return "This endpoint answered with HTTP 402, but offered no usable Arc Mainnet USDC option.";
+    case "no_payable_challenge":
+      return "This endpoint answered without a readable HTTP 402 payment challenge.";
+    case "endpoint_unreachable":
+      return "The target endpoint did not answer or timed out during the probe.";
+    case "arc_quote_unavailable":
+      return "The live Arc Mainnet USDC offer could not be confirmed from this endpoint right now.";
+    case "budget_invalid":
+      return `Enter an optional budget greater than 0 and at most ${maxBudget} USDC.`;
+    case "rate_limited":
+      return serverMessage || "Too many free checks from this address. Wait a moment and try again.";
+    default:
+      return serverMessage || "The live check is unavailable right now. Try again shortly.";
+  }
+}
+
+/** Advice for no_payable_challenge depends on what the form asked: on
+ *  Auto-detect the API already tried both methods. */
+export function noPayableChallengeAdvice(methodChosen: "" | "GET" | "POST"): string {
+  return methodChosen === ""
+    ? "Auto-detect tried both GET and POST."
+    : `Only ${methodChosen} was tried. Try the other method, or Auto-detect to try both.`;
+}
+
+export type NoAnswerCopy = { headline: string; message: string; advice: string };
+
+export function noAnswerCopy(view: NoAnswerView, maxBudget: number, exampleUrl: string): NoAnswerCopy {
+  const message = friendlyVerdictError(view.code, view.message, maxBudget, exampleUrl);
+  switch (view.advice) {
+    case "fix_input":
+      return { headline: NO_ANSWER_HEADLINE, message, advice: "Fix the input and run the check again." };
+    case "retry_later":
+      return { headline: NO_ANSWER_HEADLINE, message, advice: "Wait a moment and try again. That is not a pass." };
+    case "unavailable":
+      return {
+        headline: NO_ANSWER_HEADLINE,
+        message: view.code ? message : "Veyra did not return a readable answer.",
+        advice: "Veyra could not check this endpoint. That is not a pass.",
+      };
+    default:
+      return {
+        headline: NO_ANSWER_HEADLINE,
+        message: view.code ? message : "Veyra answered without a preflight result.",
+        advice: "Without a preflight result there is no answer. That is not a pass.",
+      };
+  }
+}

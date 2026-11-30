@@ -19,6 +19,40 @@ import {
   currentInstrumentHref,
   isInstrumentPath,
 } from "../lib/navigation/instrument.ts";
+import {
+  INTEGRATION_SNIPPETS,
+  SNIPPET_ORIGIN,
+} from "../components/instrument/integration-snippets.ts";
+import {
+  CONDITION_SENTENCE,
+  HEADLINE,
+  LEGEND,
+  NEXT_IF_YOU_PAY,
+  NO_ANSWER_HEADLINE,
+  PASS_DOES_NOT_MEAN,
+  REASON_LABEL,
+  TRIPPED_SENTENCE,
+  evaluatedLine,
+  friendlyVerdictError,
+  headline,
+  measurementRows,
+  nextSteps,
+  noAnswerCopy,
+  noPayableChallengeAdvice,
+  reasonLabel,
+  tallyLine,
+  verdictSentences,
+} from "../components/instrument/plain-language.ts";
+import {
+  CONTRACT_BLOCKING_CODES,
+  LEGACY_BLOCKING_CODES,
+  LEGACY_NOT_REPORTED,
+  payeeStatus,
+  readVerdictView,
+  type NoAnswerView,
+  type ReadoutView,
+  type VerdictView,
+} from "../components/instrument/verdict-view.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => readFileSync(resolve(root, path), "utf8");
@@ -220,3 +254,360 @@ for (const file of [...filesUnder("components/instrument"), resolve(root, GROUP,
 }
 
 console.log("[instrument-ui-test] passed: route group, instrument paths, header order, scoped light/dark tokens, ground, 44px targets, Plex fonts, status strip and footer faceplate");
+
+/* ── Readout: readVerdictView state mapping ── */
+// Fixtures follow the stage-2 contract (api_contract §1–4 and §7). Addresses
+// are full and lowercase, as the API returns them.
+const PAYEE = "0x8e558e15a0bc6e79b753b7d5db38faf0011a1002";
+const ARC_USDC = "0x3600000000000000000000000000000000000000";
+const RESOURCE = "https://api.aisa.one/apis/v2/apollo/labels";
+const NOTES = [
+  { code: "missing_input_schema", detail: "Challenge and catalog do not declare an input schema." },
+  { code: "missing_output_schema", detail: "Challenge and catalog do not declare an output schema." },
+  { code: "provider_undocumented", detail: "No provider documentation URL is declared." },
+  { code: "no_reputation_data", detail: "No historical Veyra reputation data is available for this counterparty." },
+];
+const OVER_BUDGET_DETAIL = "Quoted price 0.100000 USDC exceeds caller budget 0.010000 USDC.";
+
+/** A 200 body as production returns it today: preflight without checks, and
+ *  the policy fields the readout must ignore. */
+function legacyBody(preflight: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  return {
+    verdictVersion: "veyra-trust-api-verdict-v1",
+    policyVersion: "veyra-trust-policy-v1",
+    resource: RESOURCE,
+    resourceKey: "arc-abc",
+    method: "GET",
+    decision: "ALLOW_WITH_LIMITS",
+    granted: true,
+    payTo: PAYEE,
+    network: "eip155:5042",
+    priceUsdc: 0.1,
+    maxExposureUsdc: 0.1,
+    probe: { reachable: true, respondedWith402: true, challengeParseable: true, httpStatus: 402, latencyMs: 265,
+      integrityScore: 75, catalogDrift: [], criticalFailure: null, failedChecks: [] },
+    evidence: { coverage: 50, observedDimensions: ["protocol_integrity"], missingDimensions: ["veyra_reputation"],
+      statisticalEvidenceAvailable: true, observations: 17 },
+    alerts: [],
+    reasons: [],
+    explanation: "Veyra would pay up to 0.100000 USDC here.",
+    evidenceHash: "0xa0588bab00000000000000000000000000000000000000000000000000c7f4c6",
+    issuedAt: "2026-11-30T17:13:30.000Z",
+    expiresAt: "2026-11-30T17:18:30.000Z",
+    signed: false,
+    clearance: null,
+    upgrade: { reason: "…", endpoint: "/api/x402/v1/arc/history", priceUsdc: 0.005, network: "eip155:5042" },
+    preflight,
+    ...extra,
+  };
+}
+
+const clear = (code: string, extra: Record<string, unknown> = {}) => ({ code, status: "clear", ...extra });
+const contractChecks = (overBudget: Record<string, unknown>) => [
+  clear("endpoint_unreachable", { measured: "HTTP 402 in 265 ms" }),
+  clear("no_402_response", { measured: 402 }),
+  clear("challenge_unparseable", { measured: "x402 v2, integrity 75/100" }),
+  clear("critical_failure"),
+  clear("arc_mainnet_usdc_missing", { measured: "eip155:5042", reference: { source: "arc_mainnet", value: ARC_USDC } }),
+  clear("multiple_arc_offers", { measured: 1 }),
+  overBudget,
+  clear("payto_differs_from_catalog", { measured: PAYEE,
+    reference: { source: "arc_offer_index", value: PAYEE, observedAt: "2026-11-30T12:00:04Z" } }),
+  { code: "payto_differs_from_last_check", status: "not_reported", reason: "no_saved_check", measured: PAYEE },
+];
+const OFFER = { scheme: "exact", network: "eip155:5042", asset: ARC_USDC, payTo: PAYEE, amountAtomic: "100000", maxTimeoutSeconds: 60 };
+const MEANING = "pass means no concrete reason not to pay was found. It is not an endorsement of the seller and does not test delivery after payment. Veyra never pays and never holds funds; payment happens in your own x402 client under your own rules.";
+
+const asReadout = (view: VerdictView): ReadoutView => {
+  assert.notEqual(view.kind, "no_answer", "expected a readout");
+  return view as ReadoutView;
+};
+const asNoAnswer = (view: VerdictView): NoAnswerView => {
+  assert.equal(view.kind, "no_answer", "expected no answer");
+  return view as NoAnswerView;
+};
+const statuses = (view: ReadoutView) => Object.fromEntries(view.checks.map((check) => [check.code, check.status]));
+
+assert.equal(LEGACY_BLOCKING_CODES.length, 8);
+assert.equal(CONTRACT_BLOCKING_CODES.length, 9);
+assert.deepEqual(CONTRACT_BLOCKING_CODES.filter((code) => code !== "multiple_arc_offers"), [...LEGACY_BLOCKING_CODES],
+  "the contract adds multiple_arc_offers and keeps the legacy order");
+for (const code of CONTRACT_BLOCKING_CODES) {
+  assert(CONDITION_SENTENCE[code] && TRIPPED_SENTENCE[code], `${code} has a plain sentence`);
+}
+
+// Legacy PASS (no checks): payto_* not reported, the rest clear, N = 8.
+const legacyPass = asReadout(readVerdictView(200, legacyBody({ result: "pass", blocking: [], notes: NOTES })));
+assert.equal(legacyPass.kind, "verdict");
+assert.equal(legacyPass.result, "pass");
+assert.equal(legacyPass.checksSource, "legacy");
+assert.deepEqual(legacyPass.checks.map((check) => check.code), [...LEGACY_BLOCKING_CODES]);
+for (const check of legacyPass.checks) {
+  const payee = check.code.startsWith("payto_");
+  assert.equal(check.status, payee ? "not_reported" : "clear", check.code);
+  assert.equal(check.reason, payee ? LEGACY_NOT_REPORTED : null, check.code);
+}
+assert.deepEqual(legacyPass.summary, { total: 8, tripped: 0, clear: 6, notReported: 2 });
+assert.equal(headline(legacyPass), "No concrete reason not to pay.");
+assert.equal(tallyLine(legacyPass), "0 / 8 block conditions tripped");
+assert.equal(evaluatedLine(legacyPass), "Evaluated 6 / 8 · 2 not reported");
+assert.equal(reasonLabel(LEGACY_NOT_REPORTED), "not reported by the API");
+assert.equal(payeeStatus(legacyPass), "not_reported", "no payee comparison is claimed without checks");
+const legacyRows = measurementRows(legacyPass, 1);
+assert.deepEqual(legacyRows.map((row) => row.field), ["Reachability", "402 challenge", "Network", "Price", "Payee", "Method"]);
+assert.equal(legacyRows.find((row) => row.key === "payee")?.result, "○ none reported");
+assert.equal(legacyRows.find((row) => row.key === "price")?.result, "✓ within");
+assert.equal(legacyRows.find((row) => row.key === "price")?.compared, "Your budget 1.000000 USDC");
+assert.equal(legacyRows.find((row) => row.key === "reachability")?.measured, "HTTP 402");
+assert.equal(legacyPass.offer?.source, "verdict", "without preflight.offer the offer row falls back to payTo/network/price");
+assert.equal(legacyPass.offer?.payTo, PAYEE);
+assert.equal(`${nextSteps(legacyPass, "17:18:30 UTC", true)[0].title}: ${nextSteps(legacyPass, "17:18:30 UTC", true)[0].body}`
+  .replace(": Use", ": use"), NEXT_IF_YOU_PAY);
+assert.match(nextSteps(legacyPass, "17:18:30 UTC", true)[1].body, /0\.005 USDC on Arc/, "the history price comes from the response");
+assert.match(nextSteps(legacyPass, "17:18:30 UTC", true)[2].body, /expired at 17:18:30 UTC/);
+
+// Legacy BLOCK: the tripped code from blocking[], the others not reported.
+const legacyBlock = asReadout(readVerdictView(200, legacyBody({
+  result: "block",
+  blocking: [{ code: "over_budget", detail: OVER_BUDGET_DETAIL, meta: { priceUsdc: 0.1, budgetUsdc: 0.01 } }],
+  notes: NOTES,
+})));
+assert.equal(legacyBlock.result, "block");
+assert.deepEqual(legacyBlock.summary, { total: 8, tripped: 1, clear: 0, notReported: 7 });
+assert.equal(statuses(legacyBlock).over_budget, "tripped");
+assert.equal(statuses(legacyBlock).endpoint_unreachable, "not_reported", "on block, legacy codes are not claimed clear");
+assert.equal(legacyBlock.budgetUsdc, 0.01, "the budget the API compared with comes from the blocking meta");
+assert.equal(headline(legacyBlock), "Do not pay.");
+assert.equal(tallyLine(legacyBlock), "1 / 8 block conditions tripped");
+assert.equal(measurementRows(legacyBlock, 1).find((row) => row.key === "price")?.result, "✕ over budget");
+assert(verdictSentences(legacyBlock).includes(TRIPPED_SENTENCE.over_budget));
+assert(!nextSteps(legacyBlock, null, false)[0].title.includes("If you decide to pay"), "a BLOCK never says how to pay");
+
+// The policy label, the grant flag and the prose never change the answer.
+assert.equal(asReadout(readVerdictView(200, legacyBody({ result: "pass", blocking: [], notes: [] },
+  { decision: "DENY", granted: false, explanation: "Do not proceed." }))).result, "pass");
+assert.equal(asReadout(readVerdictView(200, legacyBody({ result: "block", blocking: [], notes: [] },
+  { decision: "ALLOW", granted: true }))).result, "block");
+
+// Contract PASS: statuses copied exactly, N = checks.length = 9.
+const contractPassBody = legacyBody({
+  result: "pass", blocking: [], notes: [NOTES[1], { code: "no_saved_check", detail: "No saved Veyra check of this endpoint has a live payee to compare with." }],
+  checks: contractChecks(clear("over_budget", { measured: "0.100000", reference: { source: "caller_budget", value: "1.000000" } })),
+  summary: { total: 9, tripped: 0, clear: 8, notReported: 1 },
+  offer: OFFER, meaning: MEANING, evaluatedAt: "2026-11-30T17:13:30.000Z",
+});
+const contractPass = asReadout(readVerdictView(200, contractPassBody));
+assert.equal(contractPass.checksSource, "api");
+assert.deepEqual(contractPass.checks.map((check) => check.code), [...CONTRACT_BLOCKING_CODES]);
+assert.deepEqual(contractPass.checks.map((check) => check.status),
+  (contractPassBody.preflight.checks as Array<{ status: string }>).map((check) => check.status));
+assert.deepEqual(contractPass.summary, { total: 9, tripped: 0, clear: 8, notReported: 1 });
+assert.equal(tallyLine(contractPass), "0 / 9 block conditions tripped");
+assert.equal(evaluatedLine(contractPass), "Evaluated 8 / 9 · 1 not reported");
+assert.equal(contractPass.checks.at(-1)?.reason, "no_saved_check");
+assert.equal(contractPass.budgetUsdc, 1, "the caller_budget reference is the budget shown");
+assert.equal(contractPass.offer?.source, "preflight");
+assert.equal(contractPass.offer?.priceUsdc, 0.1, "amountAtomic is read in 6-decimal USDC");
+assert.equal(contractPass.meaning, MEANING);
+assert.equal(payeeStatus(contractPass), "same", "same only when a clear check carries a reference");
+const contractPayee = measurementRows(contractPass, null).find((row) => row.key === "payee");
+assert.equal(contractPayee?.result, "✓ same");
+assert.equal(contractPayee?.comparedSub, "Catalogue payee: same · Last saved check: no saved check to compare with");
+assert.match(measurementRows(contractPass, null).find((row) => row.key === "network")?.measuredSub ?? "", /1 Arc USDC offer/);
+assert(verdictSentences(contractPass).some((line) => line.includes("matches the catalogue listing")));
+
+// A clear payee check without a reference does not say "same".
+const noRefBody = structuredClone(contractPassBody);
+(noRefBody.preflight.checks as Array<Record<string, unknown>>)[7] = clear("payto_differs_from_catalog", { measured: PAYEE });
+assert.equal(payeeStatus(asReadout(readVerdictView(200, noRefBody))), "not_reported");
+
+// N follows the response, never a constant: a tenth condition shows as the tenth cell.
+const tenBody = structuredClone(contractPassBody);
+(tenBody.preflight.checks as Array<Record<string, unknown>>).push({ code: "future_condition", status: "weird" });
+const ten = asReadout(readVerdictView(200, tenBody));
+assert.equal(ten.summary.total, 10);
+assert.equal(ten.checks[9].status, "not_reported", "an unknown status is never shown as clear");
+assert.equal(tallyLine(ten), "0 / 10 block conditions tripped");
+
+// Contract BLOCK (budget 0.01).
+const contractBlock = asReadout(readVerdictView(200, legacyBody({
+  result: "block",
+  blocking: [{ code: "over_budget", detail: OVER_BUDGET_DETAIL, meta: { priceUsdc: 0.1, budgetUsdc: 0.01 } }],
+  notes: [],
+  checks: contractChecks({ code: "over_budget", status: "tripped", measured: "0.100000",
+    reference: { source: "caller_budget", value: "0.010000" }, detail: OVER_BUDGET_DETAIL }),
+  summary: { total: 9, tripped: 1, clear: 7, notReported: 1 },
+  offer: OFFER, meaning: MEANING, evaluatedAt: "2026-11-30T17:13:30.000Z",
+})));
+assert.equal(contractBlock.result, "block");
+assert.deepEqual(contractBlock.summary, { total: 9, tripped: 1, clear: 7, notReported: 1 });
+assert.equal(contractBlock.budgetUsdc, 0.01);
+assert.equal(headline(contractBlock), "Do not pay.");
+
+// A "pass" that lists a blocking signal reads as block, and a blocking code
+// missing from the checks is still shown, tripped.
+const contradictory = asReadout(readVerdictView(200, legacyBody({
+  result: "pass", blocking: [{ code: "multiple_arc_offers", detail: "Two Arc offers." }], notes: [],
+})));
+assert.equal(contradictory.result, "block");
+assert.equal(statuses(contradictory).multiple_arc_offers, "tripped");
+assert.equal(contradictory.summary.total, 9);
+
+// 422 refusal with preflight: the same BLOCK readout, no offer row.
+const refusalBody = {
+  error: { code: "arc_mainnet_not_offered", message: "The endpoint offered no usable Arc mainnet USDC option in its live x402 challenge." },
+  resource: "https://agent.atinamos.co.uk/agent/json-repair",
+  method: "POST",
+  preflight: {
+    result: "block",
+    blocking: [{ code: "arc_mainnet_usdc_missing", detail: "No valid Arc mainnet (eip155:5042) USDC payment option is present.", meta: { network: null } }],
+    notes: [],
+    checks: [
+      clear("endpoint_unreachable"), clear("no_402_response", { measured: 402 }), clear("challenge_unparseable"),
+      { code: "critical_failure", status: "not_reported", reason: "precondition_failed" },
+      { code: "arc_mainnet_usdc_missing", status: "tripped", detail: "No valid Arc mainnet (eip155:5042) USDC payment option is present." },
+      ...["multiple_arc_offers", "over_budget", "payto_differs_from_catalog", "payto_differs_from_last_check"]
+        .map((code) => ({ code, status: "not_reported", reason: "precondition_failed" })),
+    ],
+    summary: { total: 9, tripped: 1, clear: 3, notReported: 5 },
+    offer: null,
+    meaning: MEANING,
+    evaluatedAt: "2026-11-30T17:20:00.000Z",
+  },
+};
+const refusal = asReadout(readVerdictView(422, refusalBody));
+assert.equal(refusal.kind, "refusal");
+assert.equal(refusal.result, "block");
+assert.equal(refusal.offer, null, "a refusal has no offer row");
+assert.deepEqual(refusal.refusal, { code: "arc_mainnet_not_offered", message: refusalBody.error.message });
+assert.deepEqual(refusal.summary, { total: 9, tripped: 1, clear: 3, notReported: 5 });
+assert.equal(refusal.method, "POST");
+assert.equal(refusal.evaluatedAt, "2026-11-30T17:20:00.000Z");
+assert.equal(headline(refusal), "Do not pay.");
+assert(verdictSentences(refusal).includes(TRIPPED_SENTENCE.arc_mainnet_usdc_missing));
+assert.equal(reasonLabel("precondition_failed"), "an earlier condition tripped");
+assert.equal(measurementRows(refusal, 1).find((row) => row.key === "payee")?.measured, "—");
+assert.equal(measurementRows(refusal, 1).find((row) => row.key === "price")?.measured, "—", "a refusal has no price");
+assert.equal(measurementRows(refusal, 1).find((row) => row.key === "reachability")?.measured, "HTTP 402");
+// A refusal is never a pass, whatever its preflight claims.
+const oddRefusal = structuredClone(refusalBody);
+oddRefusal.preflight.result = "pass";
+assert.equal(asReadout(readVerdictView(502, oddRefusal)).result, "block");
+
+// No preflight → no answer, never a verdict.
+const unavailable = asNoAnswer(readVerdictView(503, { error: { code: "unavailable", message: "Down." } }));
+assert.equal(unavailable.advice, "unavailable");
+assert.equal(noAnswerCopy(unavailable, 5, RESOURCE).advice, "Veyra could not check this endpoint. That is not a pass.");
+assert.equal(noAnswerCopy(unavailable, 5, RESOURCE).headline, NO_ANSWER_HEADLINE);
+assert.equal(asNoAnswer(readVerdictView(400, { error: { code: "budget_invalid" } })).advice, "fix_input");
+assert.equal(asNoAnswer(readVerdictView(429, { error: { code: "rate_limited" } })).advice, "retry_later");
+assert.equal(asNoAnswer(readVerdictView(0, null)).advice, "unavailable", "a network error or non-JSON body is no answer");
+assert.equal(asNoAnswer(readVerdictView(403, null)).advice, "no_result", "a checkpoint page is no answer");
+const oldRefusal = asNoAnswer(readVerdictView(422, { error: { code: "no_payable_challenge", message: "…" } }));
+assert.equal(oldRefusal.advice, "no_result", "an older 422 without preflight is not rendered as a verdict");
+assert.match(noAnswerCopy(oldRefusal, 5, RESOURCE).advice, /not a pass/);
+const bare = asNoAnswer(readVerdictView(200, { decision: "ALLOW", granted: true, explanation: "ok" }));
+assert.equal(bare.advice, "no_result", "a 2xx without preflight.result is never a pass");
+assert.equal(readVerdictView(200, legacyBody({ result: "maybe", blocking: [] })).kind, "no_answer");
+assert.equal(noPayableChallengeAdvice(""), "Auto-detect tried both GET and POST.");
+assert.match(noPayableChallengeAdvice("GET"), /Only GET was tried/);
+
+// A quote of zero on the empty probe is said as such, not as a price.
+const perRequest = asReadout(readVerdictView(200, legacyBody({ result: "pass", blocking: [], notes: [] },
+  { priceUsdc: 0, alerts: [{ code: "price_not_quoted", severity: "info", detail: "Price is quoted per request." }] })));
+assert.equal(perRequest.priceQuoted, false);
+assert.equal(measurementRows(perRequest, 1).find((row) => row.key === "price")?.measured, "quoted per request");
+
+/* ── Readout copy rules ── */
+const readoutStrings: string[] = [
+  ...Object.values(HEADLINE), NO_ANSWER_HEADLINE, ...PASS_DOES_NOT_MEAN, NEXT_IF_YOU_PAY,
+  ...Object.values(CONDITION_SENTENCE), ...Object.values(TRIPPED_SENTENCE), ...Object.values(REASON_LABEL),
+  ...Object.values(LEGEND),
+];
+for (const view of [legacyPass, legacyBlock, contractPass, contractBlock, contradictory, refusal, perRequest]) {
+  readoutStrings.push(headline(view), tallyLine(view), evaluatedLine(view), ...verdictSentences(view));
+  for (const row of measurementRows(view, 1)) readoutStrings.push(row.field, row.measured, row.compared, row.result,
+    row.measuredSub ?? "", row.comparedSub ?? "");
+  for (const step of [...nextSteps(view, "17:18:30 UTC", true), ...nextSteps(view, null, false)]) {
+    readoutStrings.push(step.title, step.body);
+  }
+}
+for (const view of [unavailable, oldRefusal, bare, asNoAnswer(readVerdictView(400, { error: { code: "resource_credentials_unsupported" } }))]) {
+  const copy = noAnswerCopy(view, 5, RESOURCE);
+  readoutStrings.push(copy.headline, copy.message, copy.advice);
+}
+for (const code of ["resource_required", "resource_scheme_unsupported", "resource_credentials_unsupported", "method_unsupported",
+  "arc_mainnet_not_offered", "no_payable_challenge", "endpoint_unreachable", "arc_quote_unavailable", "budget_invalid", "rate_limited", null]) {
+  readoutStrings.push(friendlyVerdictError(code, null, 5, RESOURCE));
+}
+for (const text of readoutStrings) {
+  assert(!/\b(verified|safe|guaranteed|trusted)\b/i.test(text), `readout copy says: ${text}`);
+  assert(!/\bVeyra (would|will) pay\b/i.test(text), `readout copy says Veyra pays: ${text}`);
+}
+assert(PASS_DOES_NOT_MEAN.some((line) => line.includes("not an endorsement")));
+assert(PASS_DOES_NOT_MEAN.some((line) => line.includes("Delivery after payment is not tested")));
+assert(NEXT_IF_YOU_PAY.includes("Veyra never pays and never holds funds"));
+
+// The readout never reads the policy fields, and never hard-codes N.
+const checkerSource = read("components/home/endpoint-checker.tsx");
+for (const file of [...filesUnder("components/instrument"), resolve(root, "components/home/endpoint-checker.tsx")]) {
+  if (!/\.tsx?$/.test(file)) continue;
+  const source = readFileSync(file, "utf8");
+  assert(!/\b(decision|explanation|granted|maxExposureUsdc)\b/.test(source), `${relative(root, file)} reads a policy field`);
+  assert(!/\b[89] \/ |\/ [89]\b|of [89] tripped/.test(source), `${relative(root, file)} hard-codes the number of conditions`);
+}
+for (const file of [...filesUnder(GROUP), resolve(root, "components/home/endpoint-checker.tsx")]) {
+  if (!/\.(tsx?|css)$/.test(file)) continue;
+  const match = readFileSync(file, "utf8").match(FORBIDDEN);
+  assert(!match, `${relative(root, file)} says "${match?.[0]}"`);
+}
+
+// The readout renders inside a client component: nothing it imports may pull
+// in server-only modules (lib/erc8004 brings viem, identity.ts imports it).
+for (const name of ["verdict-view.ts", "plain-language.ts", "format.ts", "readout-panel.tsx", "stamp.tsx", "fold.tsx",
+  "breakable.tsx", "no-answer-panel.tsx", "block-strip.tsx", "code-block.tsx", "integration-tabs.tsx", "integration-snippets.ts"]) {
+  const source = read(`components/instrument/${name}`);
+  assert(!/from "(@\/lib|\.\/identity)/.test(source), `${name} imports a server module`);
+}
+
+/* ── Check form ── */
+assert(checkerSource.includes("readVerdictView(status, body)"), "every response goes through readVerdictView");
+assert(!checkerSource.includes("DECISION_LABELS") && !checkerSource.includes("EndpointVerdictCard"));
+assert(checkerSource.includes('"/api/x402/v1/verdict"') && checkerSource.includes('"X-Veyra-Source": "web"'));
+assert(checkerSource.includes('<option value="">Auto (GET and POST)</option>'), "method auto-detect is the default");
+assert(checkerSource.includes("parsed.username || parsed.password"), "URL credentials never leave the browser");
+assert(checkerSource.includes("<ReadoutPanel") && checkerSource.includes("<NoAnswerPanel"));
+assert(!existsSync(resolve(root, "components/home/connect-agent.tsx")), "the snippets moved to integration-snippets.ts");
+
+const readoutSource = read("components/instrument/readout-panel.tsx");
+assert(/isExample \? <span className="ins-tag">Expired<\/span>/.test(readoutSource), "an example readout is tagged EXPIRED");
+assert(readoutSource.includes("<PassDoesNotMean />"), "the fixed 'What PASS does not mean' box is part of every readout");
+assert(read("components/instrument/fold.tsx").includes('className="ins-fold" open'), "folds start open without JavaScript");
+assert(read("components/instrument/use-fold-below-760.ts").includes('"(max-width: 759px)"'), "folds close on phones");
+const homePage = read(`${GROUP}/page.tsx`);
+assert(homePage.includes("<IntegrationTabs") && homePage.includes("<EndpointChecker") && homePage.includes("<CheckReadoutSlot"),
+  "the home hero has the check form with the integration tabs beside it, and a readout slot");
+
+/* ── Integration snippets ── */
+const registration = read("lib/erc8004/veyra-registration.ts");
+assert(registration.includes(`VEYRA_ORIGIN = "${SNIPPET_ORIGIN}"`), "the snippets use the production origin");
+assert.deepEqual(INTEGRATION_SNIPPETS.map((snippet) => snippet.tab), ["MCP", "npm guard", "REST"]);
+const snippet = (id: string) => INTEGRATION_SNIPPETS.find((entry) => entry.id === id)!.code;
+assert.match(snippet("mcp"), /^claude mcp add --transport http veyra-trust \\\n {2}https:\/\/\S+\/api\/mcp$/);
+assert(snippet("npm").includes("const guardedFetch = createGuardedFetch(") && snippet("npm").includes('from "veyra-trust-guard"'));
+assert(!INTEGRATION_SNIPPETS.some((entry) => /sec-gpc/i.test(entry.code)), "the public curl omits Sec-GPC");
+const curlLines = snippet("rest").split("\n");
+assert(curlLines.slice(0, -1).every((line) => line.endsWith(" \\")), "curl breaks only at argument boundaries");
+assert(!/lucide-react/.test(read("components/instrument/integration-tabs.tsx")));
+
+/* ── Readout and form targets ── */
+for (const selector of [".ins-copy {", ".ins-tab {", ".ins-fold > summary {", ".ins-try-btn {"]) {
+  assert(/min-height: (4[4-9]|[5-9]\d)px/.test(block(selector)), `${selector} must be at least 44px tall`);
+}
+assert(/min-height: 70px/.test(block(".ins-f {")), "form fields are 70px label cells");
+assert(/border-bottom: 1px solid var\(--field\)/.test(block(".ins-f {")), "fields have the 3:1 bottom boundary");
+assert(/white-space: pre/.test(block(".ins-code pre {")) && /overflow-x: auto/.test(block(".ins-code pre {")),
+  "code scrolls instead of wrapping mid-token");
+assert(/repeating-linear-gradient/.test(block(".ins-c-not_reported {")), "not reported cells are hatched");
+
+console.log("[instrument-ui-test] passed: readout state mapping (legacy, contract, refusal, no answer), headlines, copy rules, check form, integration tabs");

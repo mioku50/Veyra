@@ -1,85 +1,105 @@
 "use client";
 
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
-import { useId, useState, type FormEvent } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import Link from "next/link";
-import { BRAND } from "@/lib/brand";
-import type { TrustApiVerdict } from "@/lib/x402/trust-api/verdict";
+import { EXAMPLE_RESOURCE } from "@/components/instrument/integration-snippets";
+import { NoAnswerPanel } from "@/components/instrument/no-answer-panel";
+import { friendlyVerdictError, noPayableChallengeAdvice } from "@/components/instrument/plain-language";
+import { ReadoutPanel } from "@/components/instrument/readout-panel";
+import { readVerdictView, type VerdictView } from "@/components/instrument/verdict-view";
 
-const EXAMPLE_URL = "https://api.aisa.one/apis/v2/apollo/labels";
+type MethodChoice = "" | "GET" | "POST";
 
-const DECISION_LABELS = {
-  ALLOW: "Allow",
-  ALLOW_WITH_LIMITS: "Allow with limits",
-  REQUIRE_EVALUATOR: "Requires an evaluator",
-  REVIEW_REQUIRED: "Review required",
-  DENY: "Do not proceed",
-} satisfies Record<TrustApiVerdict["decision"], string>;
-
-type PublicVerdictPayload = Pick<
-  TrustApiVerdict,
-  | "resource"
-  | "method"
-  | "decision"
-  | "granted"
-  | "payTo"
-  | "network"
-  | "priceUsdc"
-  | "postCallVerificationRequired"
-  | "probe"
-  | "alerts"
-  | "reasons"
-  | "explanation"
->;
-
-type VerdictCheckResult = {
-  verdict: PublicVerdictPayload;
+/** One finished check: the response as the readout reads it, and what the
+ *  form asked with. */
+type CheckOutcome = {
+  id: number;
+  view: VerdictView;
   budgetUsdc: number;
+  method: MethodChoice;
 };
 
-function friendlyVerdictError(code: string | undefined, serverMessage: string | undefined, maxBudget: number): string {
-  switch (code) {
-    case "resource_required":
-    case "resource_not_a_url":
-      return `Enter a valid absolute HTTPS URL (for example, ${EXAMPLE_URL}).`;
-    case "resource_scheme_unsupported":
-      return "Only public HTTPS URLs are supported. Plain HTTP, localhost, and private network addresses cannot be checked.";
-    case "arc_mainnet_not_offered":
-      return "This endpoint responded with HTTP 402, but did not offer a supported Arc Mainnet USDC payment option.";
-    case "no_payable_challenge":
-      return "This endpoint answered without a readable HTTP 402 payment challenge for the selected method. Try choosing GET or POST explicitly.";
-    case "endpoint_unreachable":
-      return "The target endpoint did not answer or timed out during verification.";
-    case "arc_quote_unavailable":
-      return "The live Arc Mainnet USDC offer could not be confirmed from this endpoint right now.";
-    case "budget_invalid":
-      return `Enter an optional budget greater than 0 and at most ${maxBudget} USDC.`;
-    case "rate_limited":
-      return serverMessage || "Too many free checks from this address. Wait a moment and try again.";
-    default:
-      return serverMessage || "The live check is unavailable right now. Try again shortly.";
-  }
+type CheckState = {
+  outcome: CheckOutcome | null;
+  pending: boolean;
+  publish: (outcome: CheckOutcome | null) => void;
+  setPending: (pending: boolean) => void;
+};
+
+const CheckContext = createContext<CheckState | null>(null);
+
+/**
+ * Holds the latest check, so the form can sit in the hero while the readout
+ * renders full width further down (CheckReadoutSlot). Without a session the
+ * form renders its result directly below itself.
+ */
+export function CheckSession({ children }: { children: ReactNode }) {
+  const [outcome, setOutcome] = useState<CheckOutcome | null>(null);
+  const [pending, setPending] = useState(false);
+  return (
+    <CheckContext.Provider value={{ outcome, pending, publish: setOutcome, setPending }}>
+      {children}
+    </CheckContext.Provider>
+  );
 }
 
-function hostFromUrl(resource: string): string | null {
+const DEFAULT_BUDGET_USDC = 1;
+
+function clientUrlError(value: string, maxBudget: number): string | null {
+  const invalid = friendlyVerdictError("resource_not_a_url", null, maxBudget, EXAMPLE_RESOURCE);
+  if (!value) return invalid;
+  let parsed: URL;
   try {
-    return new URL(resource).hostname;
+    parsed = new URL(value);
   } catch {
-    return null;
+    return invalid;
   }
+  if (parsed.protocol !== "https:") {
+    return friendlyVerdictError("resource_scheme_unsupported", null, maxBudget, EXAMPLE_RESOURCE);
+  }
+  // Credentials in a pasted URL would be sent to the endpoint and land in the
+  // public check history; refuse them before anything leaves the browser.
+  if (parsed.username || parsed.password) {
+    return friendlyVerdictError("resource_credentials_unsupported", null, maxBudget, EXAMPLE_RESOURCE);
+  }
+  return null;
 }
 
+/**
+ * The free check form: target URL, method (Auto tries both), budget. It
+ * POSTs to /api/x402/v1/verdict and hands the raw status and body to
+ * readVerdictView; nothing here reads the policy label or the prose.
+ */
 export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
+  const session = useContext(CheckContext);
   const urlId = useId();
   const methodId = useId();
   const budgetId = useId();
+  const hintId = useId();
+  const errorId = useId();
 
   const [resource, setResource] = useState("");
-  const [method, setMethod] = useState<"" | "GET" | "POST">("");
+  const [method, setMethod] = useState<MethodChoice>("");
   const [budget, setBudget] = useState("");
-  const [pending, setPending] = useState(false);
+  const [localPending, setLocalPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<VerdictCheckResult | null>(null);
+  const [localOutcome, setLocalOutcome] = useState<CheckOutcome | null>(null);
+  const sequence = useRef(0);
+
+  const pending = session ? session.pending : localPending;
+  const publish = session ? session.publish : setLocalOutcome;
+  const setPending = session ? session.setPending : setLocalPending;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -87,25 +107,10 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
 
     const trimmed = resource.trim();
     setError(null);
-    setResult(null);
 
-    if (!trimmed) {
-      setError(`Enter a valid absolute HTTPS URL (for example, ${EXAMPLE_URL}).`);
-      return;
-    }
-
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(trimmed);
-    } catch {
-      setError(`Enter a valid absolute HTTPS URL (for example, ${EXAMPLE_URL}).`);
-      return;
-    }
-
-    if (parsedUrl.protocol !== "https:") {
-      setError(
-        "Only public HTTPS URLs are supported. Plain HTTP, localhost, and private network addresses cannot be checked.",
-      );
+    const urlError = clientUrlError(trimmed, maxBudget);
+    if (urlError) {
+      setError(urlError);
       return;
     }
 
@@ -113,19 +118,20 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
     if (budget.trim()) {
       const parsedBudget = Number(budget);
       if (!Number.isFinite(parsedBudget) || parsedBudget <= 0 || parsedBudget > maxBudget) {
-        setError(`Enter an optional budget greater than 0 and at most ${maxBudget} USDC.`);
+        setError(friendlyVerdictError("budget_invalid", null, maxBudget, EXAMPLE_RESOURCE));
         return;
       }
       budgetUsdc = parsedBudget;
     }
 
-    const requestBody: { resource: string; method?: "GET" | "POST"; budgetUsdc?: number } = {
-      resource: trimmed,
-    };
+    const requestBody: { resource: string; method?: "GET" | "POST"; budgetUsdc?: number } = { resource: trimmed };
     if (method) requestBody.method = method;
     if (budgetUsdc !== undefined) requestBody.budgetUsdc = budgetUsdc;
 
+    publish(null);
     setPending(true);
+    let status = 0;
+    let body: unknown = null;
     try {
       const response = await fetch("/api/x402/v1/verdict", {
         method: "POST",
@@ -136,225 +142,185 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
         body: JSON.stringify(requestBody),
         signal: AbortSignal.timeout(25_000),
       });
-      const body = await response.json();
-      if (!response.ok) {
-        setError(friendlyVerdictError(body?.error?.code, body?.error?.message, maxBudget));
-        return;
+      status = response.status;
+      try {
+        body = await response.json();
+      } catch {
+        // A body that is not JSON (a platform error page, a checkpoint) is no answer.
+        status = response.ok ? 0 : response.status;
+        body = null;
       }
-      if (
-        !Object.hasOwn(DECISION_LABELS, body?.decision) ||
-        body.signed !== false ||
-        typeof body.granted !== "boolean" ||
-        !Array.isArray(body.reasons) ||
-        !Array.isArray(body.alerts)
-      ) {
-        throw new Error("Invalid verdict response");
-      }
-      setResult({
-        verdict: body as PublicVerdictPayload,
-        budgetUsdc: budgetUsdc ?? 1,
-      });
     } catch {
-      setError("The live check is unavailable right now. Try again shortly.");
+      status = 0;
+      body = null;
     } finally {
       setPending(false);
     }
+
+    sequence.current += 1;
+    publish({
+      id: sequence.current,
+      view: readVerdictView(status, body),
+      budgetUsdc: budgetUsdc ?? DEFAULT_BUDGET_USDC,
+      method,
+    });
   }
 
   return (
-    <section
-      aria-label="Live endpoint verification"
-      className="space-y-4 rounded-2xl border border-white/10 bg-[#0b0f19]/80 p-5 sm:p-6"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold text-foreground">Live Arc Mainnet check</h2>
-          <p className="text-sm text-muted-foreground">
-            One unpaid probe against the target URL — returns price, payee, and payment verdict without spending USDC.
-          </p>
+    <>
+      <form className="ins-panel ins-checkform" onSubmit={onSubmit} noValidate aria-label="Run a preflight check">
+        <div className="ins-pbar">
+          <span>Input</span>
+          <span>POST /api/x402/v1/verdict</span>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setResource(EXAMPLE_URL);
-            setMethod("");
-            setError(null);
-          }}
-          disabled={pending}
-          className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-white/10 disabled:opacity-50"
-        >
-          Try example: api.aisa.one
-        </button>
-      </div>
-
-      <form onSubmit={onSubmit} noValidate className="space-y-3">
-        <div className="space-y-1.5">
-          <label htmlFor={urlId} className="block text-sm font-medium text-foreground">
-            Paste an x402 URL
+        <div className="ins-form">
+          <label className="ins-f ins-f-url" htmlFor={urlId}>
+            <span className="ins-label">Target URL</span>
+            <input
+              id={urlId}
+              name="resource"
+              type="url"
+              inputMode="url"
+              value={resource}
+              onChange={(event) => setResource(event.target.value)}
+              placeholder={EXAMPLE_RESOURCE}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errorId : undefined}
+            />
           </label>
-          <input
-            id={urlId}
-            type="url"
-            value={resource}
-            onChange={(event) => setResource(event.target.value)}
-            placeholder={EXAMPLE_URL}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={pending}
-            className="block w-full min-w-0 rounded-lg border border-white/15 bg-background px-3.5 py-2.5 font-mono text-sm text-foreground outline-none focus:border-primary"
-          />
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-          <div className="space-y-1.5">
-            <label htmlFor={methodId} className="block text-sm font-medium text-foreground">
-              Method
-            </label>
+          <label className="ins-f" htmlFor={methodId}>
+            <span className="ins-label">Method</span>
             <select
               id={methodId}
+              name="method"
               value={method}
-              onChange={(event) => setMethod(event.target.value as "" | "GET" | "POST")}
-              disabled={pending}
-              className="block w-full rounded-lg border border-white/15 bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
+              onChange={(event) => setMethod(event.target.value as MethodChoice)}
             >
-              <option value="">Auto-detect</option>
+              <option value="">Auto (GET and POST)</option>
               <option value="GET">GET</option>
               <option value="POST">POST</option>
             </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <label htmlFor={budgetId} className="block text-sm font-medium text-foreground">
-              Budget (USDC, optional)
-            </label>
+            <svg className="ins-chev" width="12" height="8" viewBox="0 0 12 8" aria-hidden="true">
+              <path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+            </svg>
+          </label>
+          <label className="ins-f" htmlFor={budgetId}>
+            <span className="ins-label">Budget, USDC</span>
             <input
               id={budgetId}
-              type="number"
+              name="budgetUsdc"
+              type="text"
               inputMode="decimal"
-              step="any"
-              min={0}
-              max={maxBudget}
               value={budget}
               onChange={(event) => setBudget(event.target.value)}
-              placeholder={`1 (max ${maxBudget})`}
-              disabled={pending}
-              className="block w-full rounded-lg border border-white/15 bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
+              placeholder={DEFAULT_BUDGET_USDC.toFixed(2)}
+              autoComplete="off"
+              aria-describedby={hintId}
             />
+            <span className="ins-f-hint" id={hintId}>
+              default {DEFAULT_BUDGET_USDC} · max {maxBudget}
+            </span>
+          </label>
+          <div className="ins-f ins-f-static">
+            <span className="ins-label">Network</span>
+            <span className="ins-f-value">eip155:5042</span>
+            <span className="ins-f-hint">Arc Mainnet only</span>
           </div>
-
-          <button
-            type="submit"
-            disabled={pending}
-            className="w-full rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-60 sm:w-auto"
-          >
-            {pending ? "Checking…" : "Check endpoint"}
+        </div>
+        {error ? (
+          <p role="alert" id={errorId} className="ins-form-error">
+            {error}
+          </p>
+        ) : null}
+        <div className="ins-runrow">
+          <span className="ins-label">No payment header is sent. Nothing is signed.</span>
+          <button className="ins-btn" type="submit" disabled={pending} aria-busy={pending}>
+            {pending ? "Measuring…" : "Run preflight →"}
           </button>
         </div>
       </form>
-
-      {error && (
-        <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
-          {error}
-        </p>
-      )}
-
-      <div aria-live="polite" aria-busy={pending}>
-        {result && <EndpointVerdictCard result={result} />}
-      </div>
-    </section>
+      <p className="ins-try">
+        Try{" "}
+        <button
+          type="button"
+          className="ins-try-btn"
+          onClick={() => {
+            setResource(EXAMPLE_RESOURCE);
+            setMethod("");
+            setError(null);
+          }}
+        >
+          {EXAMPLE_RESOURCE.replace(/^https:\/\//, "")}
+        </button>
+        , or any URL from the{" "}
+        <Link className="ins-link ins-tap" href="/check">
+          Arc index
+        </Link>
+      </p>
+      {session ? null : <CheckOutcomeView outcome={localOutcome} pending={localPending} maxBudget={maxBudget} />}
+    </>
   );
 }
 
-function EndpointVerdictCard({ result: { verdict, budgetUsdc } }: { result: VerdictCheckResult }) {
-  const priceUnknown = verdict.alerts.some((alert) => alert.code === "price_not_quoted");
-  const quotedPrice = priceUnknown ? null : verdict.priceUsdc;
-  const overBudget = quotedPrice !== null && quotedPrice > budgetUsdc;
-  const decisionLabel = DECISION_LABELS[verdict.decision];
-  const conditionsFailed =
-    !verdict.granted && verdict.decision !== "DENY" && verdict.decision !== "REVIEW_REQUIRED";
+/**
+ * Where a live check renders when the form sits in a session. Until the first
+ * check it renders its children (the expired example), so the page never
+ * shows an empty slot.
+ */
+export function CheckReadoutSlot({ maxBudget, children }: { maxBudget: number; children?: ReactNode }) {
+  const session = useContext(CheckContext);
+  if (!session || (!session.outcome && !session.pending)) return <>{children}</>;
+  return <CheckOutcomeView outcome={session.outcome} pending={session.pending} maxBudget={maxBudget} />;
+}
 
-  let heading = decisionLabel;
-  if (conditionsFailed) heading = "Payment conditions not met";
-  if (overBudget) heading = "Over budget";
+function CheckOutcomeView({ outcome, pending, maxBudget }: { outcome: CheckOutcome | null; pending: boolean; maxBudget: number }) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const outcomeId = outcome?.id ?? null;
 
-  const host = hostFromUrl(verdict.resource);
+  useEffect(() => {
+    if (outcomeId === null) return;
+    const heading = headingRef.current;
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    heading.closest("article")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [outcomeId]);
 
   return (
-    <div className="space-y-3 rounded-xl border border-white/10 bg-background/80 p-4 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-        <h3 className="text-base font-semibold text-foreground">{heading}</h3>
-        <span className="rounded-md border border-white/15 bg-white/5 px-2 py-0.5 font-mono text-xs text-muted-foreground">
-          {verdict.method} · {verdict.network ?? "Arc Mainnet"}
-        </span>
-      </div>
-
-      <p className="text-muted-foreground">{verdict.explanation}</p>
-
-      <dl className="grid gap-3 sm:grid-cols-2">
-        {heading !== decisionLabel && (
-          <div className="min-w-0">
-            <dt className="text-xs text-muted-foreground">Policy verdict</dt>
-            <dd className="font-medium text-foreground">{decisionLabel}</dd>
-          </div>
-        )}
-        <div className="min-w-0">
-          <dt className="text-xs text-muted-foreground">Live price</dt>
-          <dd className="font-mono text-foreground">
-            {quotedPrice === null ? "Quoted per request (0 on empty probe)" : `${quotedPrice} USDC`}
-          </dd>
-        </div>
-        <div className="min-w-0">
-          <dt className="text-xs text-muted-foreground">Budget checked</dt>
-          <dd className="font-mono text-foreground">{budgetUsdc} USDC</dd>
-        </div>
-        <div className="min-w-0 sm:col-span-2">
-          <dt className="text-xs text-muted-foreground">Payee</dt>
-          <dd className="break-all font-mono text-foreground">{verdict.payTo ?? "Unavailable"}</dd>
-        </div>
-        <div className="min-w-0">
-          <dt className="text-xs text-muted-foreground">Probe status</dt>
-          <dd className="font-mono text-foreground">
-            HTTP {verdict.probe.httpStatus ?? "—"}
-            {verdict.probe.latencyMs !== null ? ` · ${verdict.probe.latencyMs} ms` : ""}
-          </dd>
-        </div>
-        <div className="min-w-0">
-          <dt className="text-xs text-muted-foreground">Endpoint</dt>
-          <dd className="break-all font-mono text-xs text-muted-foreground">{verdict.resource}</dd>
-        </div>
-      </dl>
-
-      {verdict.alerts.length > 0 && (
-        <ul className="space-y-1.5 border-t border-white/10 pt-2.5 text-xs text-muted-foreground">
-          {verdict.alerts.map((alert) => (
-            <li key={`${alert.code}:${alert.detail}`} className="break-words">
-              <span className="font-semibold uppercase text-foreground">{alert.severity}:</span> {alert.detail}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {verdict.reasons.length > 0 && (
-        <ul className="list-inside list-disc text-xs text-muted-foreground">
-          {verdict.reasons.map((reason) => (
-            <li key={reason}>{reason.replaceAll("_", " ").toLowerCase()}</li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5 text-xs text-muted-foreground">
-        <span>
-          Unsigned verdict from {BRAND.name}. No payment sent.
-        </span>
-        {host && (
-          <Link
-            href={`/check?q=${encodeURIComponent(host)}`}
-            className="font-medium text-primary underline-offset-4 hover:underline"
-          >
-            View host in Arc index
-          </Link>
-        )}
-      </div>
+    <div className="ins-outcome" aria-live="polite" aria-busy={pending}>
+      {pending ? (
+        <p className="ins-measuring ins-label" role="status">
+          Measuring… one unpaid probe, no payment header
+        </p>
+      ) : null}
+      {outcome ? <OutcomeBody outcome={outcome} maxBudget={maxBudget} headingRef={headingRef} /> : null}
     </div>
+  );
+}
+
+function OutcomeBody({
+  outcome,
+  maxBudget,
+  headingRef,
+}: {
+  outcome: CheckOutcome;
+  maxBudget: number;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) {
+  const { view } = outcome;
+  if (view.kind === "no_answer") {
+    const extra = view.code === "no_payable_challenge" ? noPayableChallengeAdvice(outcome.method) : null;
+    return (
+      <NoAnswerPanel view={view} maxBudget={maxBudget} exampleUrl={EXAMPLE_RESOURCE} extra={extra} headingRef={headingRef} />
+    );
+  }
+  return (
+    <>
+      <ReadoutPanel view={view} budgetUsdc={outcome.budgetUsdc} idPrefix={`live-${outcome.id}`} headingRef={headingRef} />
+      {view.refusal?.code === "no_payable_challenge" ? (
+        <p className="ins-legend">{noPayableChallengeAdvice(outcome.method)}</p>
+      ) : null}
+    </>
   );
 }
