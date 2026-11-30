@@ -6,7 +6,11 @@ import { hashCanonical } from "../lib/counterparty-selection/canonical.ts";
 import type { MarketplaceSelection } from "../lib/counterparty-selection/marketplace.ts";
 import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../lib/wallet/arc.ts";
 import { selectAnswer } from "../lib/x402/trust-api/answers.ts";
-import { buildCircleRecipientAllowlistCommand } from "../lib/x402/trust-api/circle-policy.ts";
+import {
+  buildCircleRecipientAllowlistCommand,
+  CIRCLE_ALLOWLIST_SCOPE_WARNING,
+  CIRCLE_VIEW_RULES_COMMAND,
+} from "../lib/x402/trust-api/circle-policy.ts";
 import {
   buildRefusalPreflight,
   buildVerdictPreflight,
@@ -271,6 +275,31 @@ test("Circle CLI allowlist generator emits exact skill flags and filters non-pas
   assert.deepEqual(arcResponse.circlePolicyCommand?.targets, [payToA]);
   assert(arcResponse.circlePolicyCommand?.command.includes("--rule-type recipient-allowlist"));
   assert(arcResponse.circlePolicyCommand?.command.includes("--policy-type stablecoin"));
+});
+
+test("Circle allowlist advice never resets limits and states its scope", () => {
+  const generated = buildCircleRecipientAllowlistCommand([payToA]);
+  assert(generated);
+  const advice = `${generated.command} ${generated.note} ${generated.warning}`;
+  // A reset deletes every custom policy, spending limits included.
+  assert.doesNotMatch(advice, /limit reset[^.;]*--yes/, "no reset with --yes");
+  assert.doesNotMatch(advice.replace("Never add --yes", ""), /--yes/, "--yes appears only as something never to use");
+  assert.doesNotMatch(advice, /`circle wallet limit reset/, "no reset command is handed out");
+  assert.match(generated.note, /Never add --yes/);
+  assert.match(generated.note, /coexists/);
+  assert.match(generated.note, /spending limits/);
+  assert(generated.note.includes(CIRCLE_VIEW_RULES_COMMAND), "the note says how to read the current rules first");
+  assert.match(generated.note, /re-add each rule/);
+  assert.match(generated.note, /OTP/);
+  assert.equal(generated.warning, CIRCLE_ALLOWLIST_SCOPE_WARNING);
+  assert.match(generated.warning, /only to the listed addresses/);
+  assert.match(generated.warning, /not a guarantee/);
+  assert.match(generated.warning, /x402 signatures or Gateway nanopayments/);
+  assert.doesNotMatch(advice, /\b(verified|safe|guaranteed|trusted)\b/i);
+
+  // Flags as Circle CLI 1.4.0 documents them for a recipient rule.
+  assert.match(generated.command, /^circle wallet limit set --address <YOUR_AGENT_WALLET> --chain ARC --policy-type stablecoin --rule-type recipient-allowlist --targets "\[0x[0-9a-fA-F]{40}\]" --output json$/);
+  assert.doesNotMatch(generated.command, /--per-tx|--daily|--weekly|--monthly|--yes/);
 });
 
 /* ---- contract v1: every condition reported, in order ---- */
