@@ -12,6 +12,18 @@ const title = "State of Arc x402";
 const description =
   `Observed Arc Mainnet x402 market metrics from ${BRAND.name}: active listings, live HTTP 402 validity, catalog drift, host concentration, pricing, and latency.`;
 
+/* The card image stays at app/state/opengraph-image.tsx, outside the
+   (instrument) route group: inside a group Next.js serves a metadata image
+   under a hashed path (/state/opengraph-image-<hash>), and /state/opengraph-image
+   is already a published URL. Outside the group it is not attached to this
+   page automatically, so it is named here. */
+const STATE_OPEN_GRAPH_IMAGE = {
+  url: "/state/opengraph-image",
+  width: 1200,
+  height: 630,
+  alt: `State of Arc x402 · Observed by ${BRAND.name}`,
+};
+
 export const metadata: Metadata = {
   title,
   description,
@@ -20,11 +32,13 @@ export const metadata: Metadata = {
     title: `${title} | ${BRAND.name}`,
     description,
     url: `${VEYRA_ORIGIN}/state`,
+    images: [STATE_OPEN_GRAPH_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
     title: `${title} | ${BRAND.name}`,
     description,
+    images: [STATE_OPEN_GRAPH_IMAGE],
   },
 };
 

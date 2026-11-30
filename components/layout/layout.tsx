@@ -7,6 +7,7 @@ import { Sidebar, MobileSidebar } from "@/components/layout/sidebar";
 import { ArcWalletProvider } from "@/components/wallet/use-arc-wallet";
 import { Topbar } from "@/components/layout/topbar";
 import { MobileBottomNav } from "@/components/layout/bottom-nav";
+import { isInstrumentPath } from "@/lib/navigation/instrument";
 
 export function CommandCenterLayout({
   loggedIn,
@@ -26,6 +27,15 @@ export function CommandCenterLayout({
      product inside. Four links across the top do the same job without making
      the page look like somewhere you work. */
   const isConsole = pathname === "/console" || pathname.startsWith("/console/");
+
+  /* The public Instrument pages (/, /check, /check/<key>, /state, /developers)
+     draw their own status strip, header and footer in app/(instrument)/layout.
+     Wrapping them in this shell as well would put two navigations on one
+     page, so they are passed through bare. The wallet provider stays around
+     both branches so its state survives a move between the two surfaces. */
+  if (isInstrumentPath(pathname)) {
+    return <ArcWalletProvider>{children}</ArcWalletProvider>;
+  }
 
   /* No background colour here on purpose. `body` carries the ground: two
      violet glows and a dust of points over a near-black purple. An opaque

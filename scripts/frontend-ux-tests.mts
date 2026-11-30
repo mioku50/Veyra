@@ -79,7 +79,7 @@ const nextConfigSource = readFileSync(new URL("../next.config.ts", import.meta.u
 assert(nextConfigSource.includes("/openapi/agent-commerce-v1.json"));
 assert(nextConfigSource.includes("/openapi/veyra-agent-api-v1.json"));
 
-const homeSource = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+const homeSource = readFileSync(new URL("../app/(instrument)/page.tsx", import.meta.url), "utf8");
 const novaPageSource = readFileSync(new URL("../app/nova/page.tsx", import.meta.url), "utf8");
 const proofsSource = readFileSync(
   new URL("../app/proofs/page.tsx", import.meta.url),
@@ -606,5 +606,9 @@ const categoryHeaderContainerClass = "flex flex-col sm:flex-row sm:items-center 
 assert(categoryHeaderContainerClass.includes("flex-col"));
 assert(categoryHeaderContainerClass.includes("sm:flex-row"));
 assert(categoryHeaderContainerClass.includes("border-b"));
+
+// The Instrument surface (route group, tokens, shell, readout) has its own
+// suite; it runs here so the release gate picks it up without a new script.
+await import("./instrument-ui-tests.mts");
 
 console.log("[frontend-ux-test] passed: template deep links, safe query/symbol parsing, Results search/filter/sort, disabled-input helper, requester/payer checkout copy, generic provider presentation, scrollable sidebar model, humanized error mapper, public copy sanitizer, executive summary prioritization, confidence badges, commit bounds, contributor bot separation, and full-width completed layout badges");

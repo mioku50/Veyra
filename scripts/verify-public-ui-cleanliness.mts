@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright";
+import { INSTRUMENT_NAV, isInstrumentPath } from "../lib/navigation/instrument.ts";
 import { publicSidebarNavigation } from "../lib/navigation/sidebar.ts";
 
 // Derived from the shared config so a navigation change updates one place, while
@@ -12,6 +13,9 @@ import { publicSidebarNavigation } from "../lib/navigation/sidebar.ts";
 const EXPECTED_PUBLIC_NAV_LABELS = publicSidebarNavigation.flatMap((section) =>
   section.items.map((item) => item.label as string),
 );
+/* The public Instrument pages (/, /check, /state, /developers) have their own
+   header; the legacy Topbar stays on /nova and the rest. */
+const EXPECTED_INSTRUMENT_NAV_LABELS = INSTRUMENT_NAV.map((item) => item.label as string);
 
 const FORBIDDEN_PATTERNS = [
   /\bPhase\s+\d+(?:\.\d+)?\b/i,
@@ -104,16 +108,22 @@ async function verifyNavigationLinks(page: Page, path: string) {
   /* The public navigation is in the top bar, not a left rail. A left sidebar is
      the right shape for an operator moving between many tools and the wrong one
      for a person reading a single brief; the rail is now the console's alone. */
-  const navLabels = await page.evaluate(() => {
-    const nav = document.querySelector('[data-testid="public-nav"]');
+  const instrument = isInstrumentPath(path);
+  const navLabels = await page.evaluate((testId) => {
+    const nav = document.querySelector(`[data-testid="${testId}"]`);
     if (!nav) return [];
     const links = Array.from(nav.querySelectorAll('a[href^="/"]'));
     return links.map((a) => a.textContent?.trim()).filter((text): text is string => Boolean(text));
-  });
+  }, instrument ? "instrument-nav" : "public-nav");
+
+  if (instrument) {
+    const legacyNavCount = await page.locator('[data-testid="public-nav"]').count();
+    assert.equal(legacyNavCount, 0, `${path} renders the legacy Topbar next to the instrument header`);
+  }
 
   assert.deepEqual(
     navLabels,
-    EXPECTED_PUBLIC_NAV_LABELS,
+    instrument ? EXPECTED_INSTRUMENT_NAV_LABELS : EXPECTED_PUBLIC_NAV_LABELS,
     `Navigation links on ${path} do not match the current public navigation. Found: ${JSON.stringify(navLabels)}`
   );
 }

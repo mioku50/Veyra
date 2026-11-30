@@ -1,0 +1,656 @@
+/**
+ * Copyright 2026 Veyra
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The Instrument surface: ink on paper, one signal for pass and one for block.
+ *
+ * Everything here is scoped to [data-surface="instrument"], the wrapper that
+ * app/(instrument)/layout.tsx puts around the public check, index, state and
+ * developer pages. Nothing in this file reaches /nova, /agent, /memory or
+ * /console: those keep the violet tokens in globals.css, run-theme.css and
+ * surface.css until phase 2 re-points them.
+ *
+ * The shadcn HSL triplets (--background, --primary, ...) are redefined inside
+ * the wrapper, so components/ui renders correctly on both surfaces without a
+ * second component set.
+ *
+ * Dark is a full token swap, never a filter: under prefers-color-scheme: dark
+ * unless a data-theme="light" says otherwise, and under data-theme="dark" on
+ * either the document or the wrapper. The faceplate (status strip and footer)
+ * inverts with it.
+ */
+
+[data-surface="instrument"] {
+  /* ── Instrument tokens (light, the default) ── */
+  --paper: #f5f5f1;
+  --panel: #ffffff;
+  --sunk: #edede7;
+  --ink: #0e0f0c;
+  --ink-2: #3a3b36;
+  --ink-3: #5e5f58;
+  --field: #86877f;
+  --rule: #d3d3cb;
+  --rule-2: #b9b9b0;
+  --pass: #0a6b3a;
+  --pass-wash: #e6f1e9;
+  --block: #b0241b;
+  --block-wash: #fae9e6;
+  --face: #0e0f0c;
+  --face-ink: #f5f5f1;
+  --face-ink-2: #b4b5ad;
+
+  /* The same colours as HSL triplets, for the shadcn aliases below. */
+  --h-paper: 60 16.7% 95.3%;
+  --h-panel: 0 0% 100%;
+  --h-sunk: 60 14.3% 91.8%;
+  --h-ink: 80 11.1% 5.3%;
+  --h-ink-2: 72 4.4% 22.2%;
+  --h-ink-3: 69 3.8% 35.9%;
+  --h-field: 67 3.2% 51.4%;
+  --h-rule: 60 8.3% 81.2%;
+  --h-pass: 150 82.9% 22.9%;
+  --h-block: 4 73.4% 39.8%;
+
+  /* ── shadcn aliases: components/ui reads these ── */
+  --background: var(--h-paper);
+  --foreground: var(--h-ink);
+  --card: var(--h-panel);
+  --card-foreground: var(--h-ink);
+  --popover: var(--h-panel);
+  --popover-foreground: var(--h-ink);
+  --primary: var(--h-ink);
+  --primary-foreground: var(--h-paper);
+  --secondary: var(--h-sunk);
+  --secondary-foreground: var(--h-ink);
+  --muted: var(--h-sunk);
+  --muted-foreground: var(--h-ink-3);
+  --accent: var(--h-sunk);
+  --accent-foreground: var(--h-ink);
+  --destructive: var(--h-block);
+  --destructive-foreground: var(--h-panel);
+  --border: var(--h-rule);
+  --input: var(--h-field);
+  --ring: var(--h-ink);
+  /* Links are ink and underlined: colour is reserved for pass and block. */
+  --link: var(--h-ink);
+  --state-good: var(--h-pass);
+  --state-warn: var(--h-ink-2);
+  --state-idle: var(--h-ink-3);
+  --chart-1: var(--h-ink);
+  --chart-2: var(--h-ink-3);
+  --chart-3: var(--h-ink-2);
+  --chart-4: var(--h-field);
+  --chart-5: var(--h-rule);
+  --radius: 2px;
+  --color-text-code: var(--ink);
+
+  /* ── Type: IBM Plex, loaded by app/(instrument)/fonts.ts ── */
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* ── Layout ── */
+  --ins-max: 1240px;
+  --ins-gutter: 16px;
+
+  color-scheme: light;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+  /* Every figure on this surface lines up in columns. */
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+@media (min-width: 760px) {
+  [data-surface="instrument"] {
+    --ins-gutter: 32px;
+  }
+}
+
+/* ── Dark: a full swap of the same tokens ── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) [data-surface="instrument"]:not([data-theme="light"]) {
+    --paper: #0d0e0c;
+    --panel: #141512;
+    --sunk: #1b1c18;
+    --ink: #edede7;
+    --ink-2: #c2c3bb;
+    --ink-3: #9a9b93;
+    --field: #76776f;
+    --rule: #2d2e29;
+    --rule-2: #44453f;
+    --pass: #5ccb8d;
+    --pass-wash: #12261a;
+    --block: #ff8a7e;
+    --block-wash: #2c1512;
+    --face: #edede7;
+    --face-ink: #0d0e0c;
+    --face-ink-2: #45463f;
+    --h-paper: 90 7.7% 5.1%;
+    --h-panel: 80 7.7% 7.6%;
+    --h-sunk: 75 7.7% 10.2%;
+    --h-ink: 60 14.3% 91.8%;
+    --h-ink-2: 67 6.3% 74.9%;
+    --h-ink-3: 67 3.8% 59.2%;
+    --h-field: 67 3.5% 45.1%;
+    --h-rule: 72 5.7% 17.1%;
+    --h-pass: 146 51.6% 57.8%;
+    --h-block: 6 100% 74.7%;
+    --destructive-foreground: var(--h-paper);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] [data-surface="instrument"]:not([data-theme="light"]),
+[data-surface="instrument"][data-theme="dark"] {
+  --paper: #0d0e0c;
+  --panel: #141512;
+  --sunk: #1b1c18;
+  --ink: #edede7;
+  --ink-2: #c2c3bb;
+  --ink-3: #9a9b93;
+  --field: #76776f;
+  --rule: #2d2e29;
+  --rule-2: #44453f;
+  --pass: #5ccb8d;
+  --pass-wash: #12261a;
+  --block: #ff8a7e;
+  --block-wash: #2c1512;
+  --face: #edede7;
+  --face-ink: #0d0e0c;
+  --face-ink-2: #45463f;
+  --h-paper: 90 7.7% 5.1%;
+  --h-panel: 80 7.7% 7.6%;
+  --h-sunk: 75 7.7% 10.2%;
+  --h-ink: 60 14.3% 91.8%;
+  --h-ink-2: 67 6.3% 74.9%;
+  --h-ink-3: 67 3.8% 59.2%;
+  --h-field: 67 3.5% 45.1%;
+  --h-rule: 72 5.7% 17.1%;
+  --h-pass: 146 51.6% 57.8%;
+  --h-block: 6 100% 74.7%;
+  --destructive-foreground: var(--h-paper);
+  color-scheme: dark;
+}
+
+/* ── The ground behind the surface ──
+ * surface.css paints the violet sky and the starfield on an unlayered `body`
+ * rule. These rules are unlayered too and more specific, so on an instrument
+ * page the sky is replaced by plain paper (and over-scroll shows paper, not
+ * violet). The values are literal because the tokens live on the wrapper, one
+ * level below body. */
+body:has([data-surface="instrument"]) {
+  background: #f5f5f1;
+  background-image: none;
+  color: #0e0f0c;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) body:has([data-surface="instrument"]:not([data-theme="light"])) {
+    background: #0d0e0c;
+    background-image: none;
+    color: #edede7;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] body:has([data-surface="instrument"]:not([data-theme="light"])),
+body:has([data-surface="instrument"][data-theme="dark"]) {
+  background: #0d0e0c;
+  background-image: none;
+  color: #edede7;
+  color-scheme: dark;
+}
+
+/* ── Tailwind colour names for the instrument tokens ──
+ * Usable only inside the surface, where the variables exist:
+ * bg-paper, text-ink-3, border-rule, text-pass, bg-block-wash, ... */
+@theme inline {
+  --color-paper: var(--paper);
+  --color-panel: var(--panel);
+  --color-sunk: var(--sunk);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-field: var(--field);
+  --color-rule: var(--rule);
+  --color-rule-2: var(--rule-2);
+  --color-pass: var(--pass);
+  --color-pass-wash: var(--pass-wash);
+  --color-block: var(--block);
+  --color-block-wash: var(--block-wash);
+  --color-face: var(--face);
+  --color-face-ink: var(--face-ink);
+  --color-face-ink-2: var(--face-ink-2);
+}
+
+@layer base {
+  [data-surface="instrument"] code,
+  [data-surface="instrument"] pre,
+  [data-surface="instrument"] kbd,
+  [data-surface="instrument"] samp {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-surface="instrument"] ::selection {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  /* One focus ring everywhere on the surface: 2px of ink, offset. */
+  [data-surface="instrument"] :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  /* ── Bridges for components still drawn for the violet surface ──
+   * Cards and inputs from components/ui use .panel-glow and .field. On this
+   * surface they become a 1px ink panel with no glow and a field with a 3:1
+   * bottom boundary, so the pages stay legible until each one is rebuilt. */
+  :where([data-surface="instrument"]) .panel-glow {
+    border: 1px solid var(--ink);
+    background: var(--panel);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  :where([data-surface="instrument"]) .field {
+    border: 1px solid var(--rule);
+    border-bottom-color: var(--field);
+    background: var(--panel);
+  }
+
+  :where([data-surface="instrument"]) .field:hover {
+    border-color: var(--rule-2);
+    border-bottom-color: var(--ink);
+  }
+
+  :where([data-surface="instrument"]) .field:focus,
+  :where([data-surface="instrument"]) .field:focus-visible {
+    border-color: var(--ink);
+  }
+
+  :where([data-surface="instrument"]) :is(.glass, .glass-solid, .glass-card) {
+    background: var(--panel);
+    border: 1px solid var(--ink);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* Hard-coded violet-surface fills and white hairlines in components that
+     have not been rebuilt yet (components/home, components/check). They would
+     draw dark slabs and invisible borders on paper. Remove each line once no
+     instrument page uses the class. */
+  :where([data-surface="instrument"]) :is([class*="bg-[#0b0f19]"], [class*="bg-[#07090e]"]) {
+    background-color: var(--panel);
+  }
+
+  :where([data-surface="instrument"]) :is(.bg-black\/40, .bg-white\/5, .bg-white\/10) {
+    background-color: var(--sunk);
+  }
+
+  :where([data-surface="instrument"]) :is(.border-white\/5, .border-white\/10, .border-white\/15) {
+    border-color: var(--rule);
+  }
+
+  :where([data-surface="instrument"]) .text-sky-300 {
+    color: var(--ink-3);
+  }
+
+  /* ── Instrument primitives ── */
+  .ins-wrap {
+    width: 100%;
+    max-width: var(--ins-max);
+    margin-inline: auto;
+    padding-inline: var(--ins-gutter);
+  }
+
+  .ins-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 11px mono uppercase, the label of every measured field. */
+  .ins-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  .ins-tap {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .ins-link {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
+  .ins-link:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  .ins-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 16px;
+    border: 1px solid var(--ink);
+    border-radius: 2px;
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .ins-btn-ghost {
+    background: transparent;
+    color: var(--ink);
+  }
+
+  .ins-anywhere {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* ── Shell: status strip, header, footer faceplate ── */
+.ins-strip {
+  background: var(--face);
+  color: var(--face-ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ins-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-height: 30px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ins-strip-row span {
+  color: var(--face-ink-2);
+}
+
+.ins-strip-row b {
+  font-weight: 600;
+  color: var(--face-ink);
+}
+
+.ins-live {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  background: var(--face-ink);
+}
+
+@media (max-width: 759px) {
+  .ins-strip-wide {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ins-live {
+    animation: ins-blink 2.4s steps(1) infinite;
+  }
+}
+
+@keyframes ins-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.ins-header {
+  position: relative;
+  border-bottom: 1px solid var(--ink);
+  background: var(--paper);
+}
+
+.ins-header-row {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  min-height: 60px;
+}
+
+.ins-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.ins-brand b {
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.16em;
+}
+
+.ins-brand small {
+  padding-left: 10px;
+  border-left: 1px solid var(--rule-2);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.05em;
+}
+
+.ins-links {
+  display: flex;
+  gap: 22px;
+  margin-left: auto;
+  font-size: 14px;
+}
+
+.ins-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.ins-links a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ins-links a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+.ins-menu {
+  display: none;
+  margin-left: auto;
+}
+
+.ins-menu > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  list-style: none;
+  cursor: pointer;
+}
+
+.ins-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ins-menu-drop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  padding: 4px var(--ins-gutter) 12px;
+  border-bottom: 1px solid var(--ink);
+  background: var(--panel);
+}
+
+.ins-menu-drop a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.ins-menu-drop a[aria-current="page"] {
+  font-weight: 700;
+}
+
+@media (max-width: 999px) {
+  .ins-brand small,
+  .ins-header-cta {
+    display: none;
+  }
+}
+
+@media (max-width: 759px) {
+  .ins-links {
+    display: none;
+  }
+
+  .ins-menu {
+    display: block;
+  }
+}
+
+.ins-main {
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+.ins-footer {
+  margin-top: 72px;
+  padding: 36px 0 calc(32px + env(safe-area-inset-bottom));
+  background: var(--face);
+  color: var(--face-ink);
+}
+
+.ins-footer-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 28px;
+}
+
+.ins-footer .ins-label {
+  color: var(--face-ink-2);
+}
+
+.ins-footer p {
+  margin: 8px 0 0;
+  color: var(--face-ink-2);
+  font-size: 14px;
+}
+
+.ins-footer a {
+  color: var(--face-ink);
+}
+
+.ins-footer-id {
+  margin-top: 8px;
+  color: var(--face-ink);
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.ins-footer ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.ins-footer li a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+@media (max-width: 759px) {
+  .ins-footer-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
