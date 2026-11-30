@@ -30,6 +30,7 @@ import {
   NEXT_IF_YOU_PAY,
   NO_ANSWER_HEADLINE,
   PASS_DOES_NOT_MEAN,
+  PREFLIGHT_MEANING,
   REASON_LABEL,
   TRIPPED_SENTENCE,
   evaluatedLine,
@@ -44,7 +45,16 @@ import {
   verdictSentences,
 } from "../components/instrument/plain-language.ts";
 import {
+  PREFLIGHT_BLOCKING_CODES,
+  PREFLIGHT_PASS_DISCLAIMER,
+  buildRefusalPreflight,
+  buildVerdictPreflight,
+  type BuildPreflightInput,
+} from "../lib/x402/trust-api/preflight.ts";
+import { CIRCLE_ALLOWLIST_SCOPE_WARNING } from "../lib/x402/trust-api/circle-policy.ts";
+import {
   CONTRACT_BLOCKING_CODES,
+  NOT_REPORTED_REASONS,
   LEGACY_BLOCKING_CODES,
   LEGACY_NOT_REPORTED,
   payeeStatus,
@@ -611,3 +621,130 @@ assert(/white-space: pre/.test(block(".ins-code pre {")) && /overflow-x: auto/.t
 assert(/repeating-linear-gradient/.test(block(".ins-c-not_reported {")), "not reported cells are hatched");
 
 console.log("[instrument-ui-test] passed: readout state mapping (legacy, contract, refusal, no answer), headlines, copy rules, check form, integration tabs");
+
+/* ── The real preflight, read through the UI reader ──
+   After the merge with the safety track the API builds preflight.checks. The
+   reader keeps local constants (it imports nothing), so they are pinned here to
+   the server's, and real builder output is fed through readVerdictView. */
+assert.deepEqual([...CONTRACT_BLOCKING_CODES], [...PREFLIGHT_BLOCKING_CODES], "the UI's condition list is the API's, in order");
+assert.equal(PREFLIGHT_MEANING, PREFLIGHT_PASS_DISCLAIMER, "the UI says what pass means in the API's words");
+
+const LIVE = "0x" + "1f3a".repeat(10);
+const OTHER = "0x" + "9c20".repeat(10);
+const AT = "2026-11-30T17:13:30.000Z";
+const realInput = (over: Partial<BuildPreflightInput> = {}): BuildPreflightInput => ({
+  probe: { reachable: true, respondedWith402: true, challengeParseable: true, criticalFailure: null, failedChecks: [],
+    httpStatus: 402, latencyMs: 265, integrityScore: 75 },
+  network: "eip155:5042",
+  livePayTo: LIVE,
+  priceUsdc: 0.1,
+  priceUnknown: false,
+  budgetUsdc: 1,
+  references: {
+    catalog: { status: "found", payTo: LIVE, observedAt: "2026-11-30T12:00:04Z", source: "arc_offer_index" },
+    lastCheck: { status: "absent", source: "arc_offer_checks" },
+  },
+  arcOffers: [{ payTo: LIVE, amountAtomic: "100000" }],
+  offer: { scheme: "exact", network: "eip155:5042", asset: ARC_USDC, payTo: LIVE, amountAtomic: "100000", maxTimeoutSeconds: 60 },
+  evaluatedAt: AT,
+  reasons: [],
+  statisticalEvidenceAvailable: true,
+  ...over,
+});
+const verdictBody = (preflight: unknown) => ({
+  resource: RESOURCE, method: "POST", payTo: LIVE, network: "eip155:5042", priceUsdc: 0.1,
+  issuedAt: AT, expiresAt: "2026-11-30T17:18:30.000Z", signed: false, preflight,
+});
+
+type RealPreflight = ReturnType<typeof buildVerdictPreflight>;
+function assertReadsReal(status: number, body: Record<string, unknown>, preflight: RealPreflight, label: string) {
+  const view = asReadout(readVerdictView(status, { ...body, preflight }));
+  assert.equal(view.checksSource, "api", `${label}: checks come from the API`);
+  assert.equal(view.result, preflight.result, `${label}: result is preflight.result`);
+  assert.equal(view.checks.length, preflight.checks.length, `${label}: N = checks.length`);
+  assert.deepEqual(view.checks.map((check) => [check.code, check.status, check.reason]),
+    preflight.checks.map((check) => [check.code, check.status, check.status === "not_reported" ? check.reason : null]),
+    `${label}: statuses and reasons copied exactly`);
+  assert.deepEqual(view.summary, preflight.summary, `${label}: the tally is the API's summary`);
+  for (const check of preflight.checks) {
+    assert(CONDITION_SENTENCE[check.code] && TRIPPED_SENTENCE[check.code], `${label}: ${check.code} has plain words`);
+    if (check.reason) {
+      assert((NOT_REPORTED_REASONS as readonly string[]).includes(check.reason), `${label}: reason ${check.reason} is known`);
+      assert(REASON_LABEL[check.reason], `${label}: reason ${check.reason} has a label`);
+    }
+  }
+  return view;
+}
+
+const realPass = buildVerdictPreflight(realInput());
+assert.equal(realPass.result, "pass");
+const realPassView = assertReadsReal(200, verdictBody(realPass), realPass, "real pass");
+assert.equal(realPassView.offer?.source, "preflight", "the offer row reads preflight.offer");
+assert.equal(realPassView.offer?.payTo, LIVE);
+assert.equal(realPassView.meaning, PREFLIGHT_PASS_DISCLAIMER);
+assert.equal(payeeStatus(realPassView), "same", "a catalogue comparison that ran says same");
+assert.equal(headline(realPassView), HEADLINE.pass);
+
+const realBudget = buildVerdictPreflight(realInput({ budgetUsdc: 0.01 }));
+const realBudgetView = assertReadsReal(200, verdictBody(realBudget), realBudget, "real over budget");
+assert.equal(realBudgetView.result, "block");
+assert.equal(realBudgetView.budgetUsdc, 0.01, "the budget is read from the over_budget reference");
+assert.equal(headline(realBudgetView), HEADLINE.block);
+
+const realTwoOffers = buildVerdictPreflight(realInput({ arcOffers: [{ payTo: LIVE, amountAtomic: "100000" }, { payTo: OTHER, amountAtomic: "200000" }] }));
+const realTwoView = assertReadsReal(200, verdictBody(realTwoOffers), realTwoOffers, "real multiple Arc offers");
+assert(realTwoView.checks.some((check) => check.code === "multiple_arc_offers" && check.status === "tripped"));
+
+const realMismatch = buildVerdictPreflight(realInput({ references: {
+  catalog: { status: "found", payTo: OTHER, source: "arc_offer_index" },
+  lastCheck: { status: "error", source: "arc_offer_checks" },
+} }));
+const realMismatchView = assertReadsReal(200, verdictBody(realMismatch), realMismatch, "real payee mismatch");
+assert.equal(payeeStatus(realMismatchView), "differs");
+
+const realPerRequest = buildVerdictPreflight(realInput({ priceUsdc: 0, priceUnknown: true, references: {
+  catalog: { status: "absent", source: "arc_offer_index" }, lastCheck: { status: "absent", source: "arc_offer_checks" },
+} }));
+const realPerRequestView = assertReadsReal(200, verdictBody(realPerRequest), realPerRequest, "real per-request price");
+assert.equal(realPerRequestView.priceQuoted, false, "a zero quote is said as per-request pricing");
+assert.equal(payeeStatus(realPerRequestView), "not_reported");
+
+const realTestnet = buildVerdictPreflight(realInput({ scope: "testnet_clearance", network: "eip155:5042002", arcOffers: [], offer: null }));
+assertReadsReal(200, verdictBody(realTestnet), realTestnet, "real testnet clearance");
+
+for (const stage of ["unreachable", "no_402", "unparseable", "no_arc_offer"] as const) {
+  const preflight = buildRefusalPreflight({ stage, evaluatedAt: AT, httpStatus: stage === "no_402" ? 200 : null });
+  const status = stage === "unreachable" ? 502 : 422;
+  const code = stage === "unreachable" ? "endpoint_unreachable" : stage === "no_arc_offer" ? "arc_mainnet_not_offered" : "no_payable_challenge";
+  const view = assertReadsReal(status, { error: { code, message: "…" }, resource: RESOURCE, method: "POST" }, preflight, `refusal ${stage}`);
+  assert.equal(view.kind, "refusal");
+  assert.equal(view.result, "block");
+  assert.equal(view.offer, null, "a refusal shows no offer row");
+  assert.equal(view.refusal?.code, code);
+}
+
+/* ── Pages that read a verdict go through the reader ── */
+const liveVerdictSource = read(`${GROUP}/check/[resourceKey]/live-verdict.tsx`);
+assert(liveVerdictSource.includes("readVerdictView(status, body)") && liveVerdictSource.includes("<ReadoutPanel"),
+  "the listing page's live check renders the same readout");
+assert(!/\b(decision|explanation|granted|maxExposureUsdc)\b/.test(liveVerdictSource), "the listing page never reads a policy field");
+assert(!/\b(decision|explanation|granted)\b/.test(read("components/check/circle-allowlist-card.tsx")));
+assert(read("components/check/circle-allowlist-card.tsx").includes("policy.warning"), "the allowlist card shows the scope warning");
+assert(CIRCLE_ALLOWLIST_SCOPE_WARNING.includes("not a guarantee of who your x402 client pays"));
+assert(!/whitespace-pre-wrap|break-all/.test(read("components/check/circle-allowlist-card.tsx")), "the command scrolls instead of breaking");
+
+/* ── /state honesty, /developers ── */
+const statePage = read(`${GROUP}/state/page.tsx`);
+assert(!/recalculated deterministically|can be recalculated/i.test(statePage), "/state never promises a recomputation");
+assert(statePage.includes("cannot be recomputed from the tables later"));
+assert(statePage.includes("Live, recomputed every 10 minutes") && statePage.includes("Snapshot "), "/state labels live and stored figures");
+assert(statePage.includes("Colophon") && statePage.includes("A host is not an operator"));
+assert(statePage.includes("Breakdown not reported"), "/state says when the payee-pair breakdown is missing");
+const developersPage = read(`${GROUP}/developers/page.tsx`);
+assert(developersPage.includes("CONTRACT_BLOCKING_CODES.map") && developersPage.includes("NOT_REPORTED_REASONS.map"),
+  "the field reference lists codes and reasons from the reader's constants");
+assert(developersPage.includes("PREFLIGHT_MEANING"));
+assert(read("app/sitemap.ts").includes('"/developers"'), "/developers is in the sitemap");
+assert(!read("app/nova/page.tsx").includes("BRAND_TITLE"), "the Nova title no longer doubles the brand");
+
+console.log("[instrument-ui-test] passed: real preflight builder output read through the UI (pass, block, multiple offers, payee, per-request, testnet, refusals), listing readout, /state honesty, /developers");

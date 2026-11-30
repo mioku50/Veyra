@@ -116,7 +116,7 @@ if (base) {
   /* Two shells, one root layout. The public Instrument pages carry the
      instrument wrapper and none of the legacy chrome; Nova and the console
      keep the Topbar. A page that showed both would have two navigations. */
-  for (const path of ["/", "/check", "/state"]) {
+  for (const path of ["/", "/check", "/state", "/developers"]) {
     assert(isInstrumentPath(path), path);
     const response = await get(path);
     assert.equal(response.status, 200, path);

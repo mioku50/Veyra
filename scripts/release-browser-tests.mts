@@ -180,9 +180,9 @@ async function checkLiveVerdict() {
     });
 
     await page.goto(baseUrl + "/check/" + resourceKey, { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "Free live verdict" }).waitFor();
-    const budget = page.getByLabel("Budget (USDC)", { exact: true });
-    const check = page.getByRole("button", { name: "Check live offer", exact: true });
+    await page.getByRole("heading", { name: "Live preflight" }).waitFor();
+    const budget = page.getByLabel("Budget, USDC");
+    const check = page.getByRole("button", { name: "Run preflight →", exact: true });
     assert.equal(await budget.inputValue(), "0.012");
     assert.equal(requests.length, 0);
 
@@ -192,16 +192,19 @@ async function checkLiveVerdict() {
     await page.getByRole("alert").filter({ hasText: "Enter a budget greater than 0 and at most 5 USDC." }).waitFor();
     assert.equal(requests.length, 0);
 
+    // PASS: the readout keys off preflight.result; the policy label and the prose are never shown.
     await budget.fill("0.03");
     await check.click();
-    await page.getByRole("heading", { name: "Requires an evaluator" }).waitFor();
-    for (const text of ["no reputation data", "Post-call verification required.", livePayee, "0.021 USDC", "Unsigned verdict. No payment sent."]) {
-      await page.getByText(text, { exact: true }).waitFor();
-    }
+    await page.getByRole("heading", { name: "No concrete reason not to pay.", exact: true }).waitFor();
+    await page.getByText(livePayee, { exact: false }).first().waitFor();
+    assert.equal(await page.getByText("An evaluator is required.").count(), 0, "the prose summary is never rendered");
+    assert.equal(await page.getByText("REQUIRE_EVALUATOR").count(), 0, "the policy label is never rendered");
     await page.getByRole("heading", { name: "Circle CLI recipient allowlist" }).waitFor();
-    await page.getByRole("button", { name: "Copy command", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Copy Circle CLI recipient allowlist command", exact: true }).waitFor();
     await page.getByText(`--targets "[${livePayee}]"`, { exact: false }).waitFor();
+    await page.getByText("not a guarantee of who your x402 client pays", { exact: false }).waitFor();
 
+    // BLOCK: over budget, with the tripped code; no allowlist offered.
     const overBudgetExplanation = "The live quote exceeds the 0.03 USDC budget.";
     reply = {
       status: 200,
@@ -212,22 +215,23 @@ async function checkLiveVerdict() {
         explanation: overBudgetExplanation,
         preflight: {
           result: "block",
-          blocking: [{ code: "over_budget", detail: overBudgetExplanation }],
+          blocking: [{ code: "over_budget", detail: "Quoted price 0.031000 USDC exceeds caller budget 0.030000 USDC.", meta: { priceUsdc: 0.031, budgetUsdc: 0.03 } }],
           notes: [],
         },
       },
     };
     await check.click();
-    await page.getByRole("heading", { name: "Over budget", exact: true }).waitFor();
-    await page.getByText("Evidence verdict", { exact: true }).waitFor();
-    await page.getByText("Requires an evaluator", { exact: true }).waitFor();
-    await page.getByText(overBudgetExplanation, { exact: false }).first().waitFor();
+    await page.getByRole("heading", { name: "Do not pay.", exact: true }).waitFor();
+    await page.getByText("over_budget", { exact: true }).first().waitFor();
+    assert.equal(await page.getByText(overBudgetExplanation).count(), 0, "the prose summary is never rendered");
     assert.equal(await page.getByRole("heading", { name: "Circle CLI recipient allowlist" }).count(), 0);
 
+    // No preflight (429): no answer, never a verdict.
     reply = { status: 429, json: { error: { code: "rate_limited", message: rateLimit } } };
     await check.click();
-    await page.getByRole("alert").filter({ hasText: rateLimit }).waitFor();
-    assert.equal(await page.getByRole("heading", { name: "Over budget" }).count(), 0);
+    await page.getByRole("heading", { name: "No answer.", exact: true }).waitFor();
+    await page.getByText(rateLimit, { exact: false }).first().waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Do not pay." }).count(), 0);
     assert.equal(requests.length, 3);
     for (const request of requests) {
       assert.equal(request.method(), "POST");

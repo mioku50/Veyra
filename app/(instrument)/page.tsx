@@ -25,7 +25,7 @@ import {
 import { getCachedArcOfferIndexSummary } from "@/lib/discovery/arc-offer-summary-cache";
 import { getCachedArcStateReport } from "@/lib/discovery/arc-state-cache";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
-import { HOME_DESCRIPTION, HOME_HEADLINE, HOME_LEDE, HOME_TITLE } from "@/lib/home-metadata";
+import { HOME_DESCRIPTION, HOME_HEADLINE, HOME_LEDE, HOME_TITLE, SITE_OPEN_GRAPH_IMAGE } from "@/lib/home-metadata";
 import { TRUST_API_MAX_BUDGET_USDC } from "@/lib/x402/trust-api/verdict";
 
 export const dynamic = "force-dynamic";
@@ -38,11 +38,13 @@ export const metadata: Metadata = {
     title: HOME_TITLE,
     description: HOME_DESCRIPTION,
     url: `${VEYRA_ORIGIN}/`,
+    images: [SITE_OPEN_GRAPH_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
     title: HOME_TITLE,
     description: HOME_DESCRIPTION,
+    images: [SITE_OPEN_GRAPH_IMAGE],
   },
 };
 

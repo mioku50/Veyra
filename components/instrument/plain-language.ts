@@ -13,6 +13,7 @@
  * folder, so the node tests load it directly.
  */
 
+import { BRAND } from "../../lib/brand.ts";
 import { formatUsdc6 } from "./format.ts";
 import {
   LEGACY_NOT_REPORTED,
@@ -37,7 +38,7 @@ export const STAMP_WORD = { pass: "PASS", block: "BLOCK" } as const;
 export const PASS_DOES_NOT_MEAN = [
   "It is not an endorsement of the seller.",
   "Delivery after payment is not tested.",
-  "Veyra never pays and never holds funds. You sign every payment in your own x402 client.",
+  `${BRAND.name} never pays and never holds funds. You sign every payment in your own x402 client.`,
 ] as const;
 
 /** What preflight.result "pass" means, word for word as the API contract's
@@ -140,7 +141,7 @@ export function verdictSentences(view: ReadoutView): string[] {
   if (view.result === "block") {
     const sentences = trippedCodes(view).map((code) => TRIPPED_SENTENCE[code] ?? `Block condition ${code} tripped.`);
     if (view.refusal) {
-      sentences.push(`Veyra answered HTTP ${view.httpStatus} with ${view.refusal.code}; the conditions after the first one that tripped were not measured.`);
+      sentences.push(`${BRAND.name} answered HTTP ${view.httpStatus} with ${view.refusal.code}; the conditions after the first one that tripped were not measured.`);
     }
     if (sentences.length === 0) sentences.push("The API returned BLOCK.");
     sentences.push("Your agent should stop before signing.");
@@ -391,13 +392,13 @@ export function noAnswerCopy(view: NoAnswerView, maxBudget: number, exampleUrl: 
     case "unavailable":
       return {
         headline: NO_ANSWER_HEADLINE,
-        message: view.code ? message : "Veyra did not return a readable answer.",
-        advice: "Veyra could not check this endpoint. That is not a pass.",
+        message: view.code ? message : `${BRAND.name} did not return a readable answer.`,
+        advice: `${BRAND.name} could not check this endpoint. That is not a pass.`,
       };
     default:
       return {
         headline: NO_ANSWER_HEADLINE,
-        message: view.code ? message : "Veyra answered without a preflight result.",
+        message: view.code ? message : `${BRAND.name} answered without a preflight result.`,
         advice: "Without a preflight result there is no answer. That is not a pass.",
       };
   }

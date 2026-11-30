@@ -12,3 +12,13 @@ export const HOME_LEDE =
 export const DEVELOPERS_TITLE = "API & MCP";
 export const DEVELOPERS_DESCRIPTION =
   "Call Veyra's free x402 preflight from your agent: MCP server, REST endpoint and the veyra-trust-guard fetch wrapper, with the full preflight field reference.";
+
+/** The site card at /opengraph-image (app/opengraph-image.tsx). Pages inside
+ *  the (instrument) route group do not inherit it once they set their own
+ *  openGraph, so they name it. */
+export const SITE_OPEN_GRAPH_IMAGE = {
+  url: "/opengraph-image",
+  width: 1200,
+  height: 630,
+  alt: `${BRAND.name} · ${HOME_HEADLINE}`,
+};

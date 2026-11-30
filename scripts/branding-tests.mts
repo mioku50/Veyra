@@ -222,22 +222,28 @@ try {
   );
   assert((await page.locator('link[rel="manifest"]').getAttribute("href"))?.includes("manifest.webmanifest"));
   assert((await page.locator('link[rel="icon"]').first().getAttribute("href"))?.includes("icon.svg"));
+  /* The front door is an Instrument page: its header carries the reticle and
+     the name, linked home. The brand is in the header, not in a page heading.
+     The legacy Topbar (V monogram, "Trust API on Arc") stays on /nova and the
+     console, and is checked there. */
+  await page.getByRole("link", { name: `${BRAND.name} home`, exact: true }).first().waitFor();
   assert.equal(
-    (await page.locator('[data-testid="brand-monogram"]').first().innerText()).trim(),
-    BRAND.monogram,
+    (await page.locator(".ins-brand b").first().innerText()).trim().toUpperCase(),
+    BRAND.name.toUpperCase(),
   );
-  /* The brand is in the top bar, not in a page heading. The front door's own
-     heading belongs to the front door -- "An agent that watches so you do not
-     have to." -- and putting the company name there instead would be a brand
-     asserting itself over the thing a person came for. */
-  await page.getByTestId("brand-monogram").first().waitFor();
-  await page.getByText(BRAND.name, { exact: true }).first().waitFor();
+  assert.equal(await page.getByTestId("brand-monogram").count(), 0, "the front door does not render the legacy Topbar");
 
-  /* The description is asserted in the metadata above, where it is what a
-     shared link previews as. It used to be required as visible copy too, which
-     only held while the front door was a marketing page; it now has to say what
-     it does for the person reading it, in their words rather than the brand's. */
-  await page.getByText("Trust API on Arc", { exact: true }).first().waitFor();
+  {
+    const nova = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await nova.goto(`${baseUrl()}/nova`, { waitUntil: "load" });
+    assert.equal(
+      (await nova.locator('[data-testid="brand-monogram"]').first().innerText()).trim(),
+      BRAND.monogram,
+    );
+    await nova.getByText(BRAND.name, { exact: true }).first().waitFor();
+    await nova.getByText("Trust API on Arc", { exact: true }).first().waitFor();
+    await nova.close();
+  }
 
   const ogImage = await page.locator('meta[property="og:image"]').getAttribute("content");
   assert(ogImage, "Home must publish a sharing image");
@@ -269,7 +275,7 @@ try {
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(viewport);
-    for (const path of ["/", "/check", "/state", "/nova", "/agent-runner", "/results", "/proofs", "/console", "/console/agent-api"]) {
+    for (const path of ["/", "/check", "/state", "/developers", "/nova", "/agent-runner", "/results", "/proofs", "/console", "/console/agent-api"]) {
       await assertNoHorizontalOverflow(page, path);
     }
   }
