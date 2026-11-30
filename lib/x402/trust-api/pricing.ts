@@ -23,6 +23,8 @@
  * pass its own audit is not evidence of anything.
  */
 
+import { VERDICT_PREFLIGHT_SCHEMA } from "./preflight-schema.ts";
+
 /** Veyra's own machine-readable index of what it sells. */
 export const TRUST_API_DOCS_PATH = "/api/x402/v1/catalog";
 
@@ -77,16 +79,7 @@ export const TRUST_API_PRICING = {
           ...VERDICT_RESPONSE.properties,
           method: { type: "string", enum: ["GET", "POST"] },
           network: { type: "string", enum: ["eip155:5042"] },
-          preflight: {
-            type: "object",
-            description: "Deterministic preflight gate from verifiable probe and catalog facts. `pass` means no concrete blocking fact was found — it is not an endorsement and postCallVerificationRequired remains unchanged.",
-            properties: {
-              result: { type: "string", enum: ["block", "pass"] },
-              blocking: { type: "array" },
-              notes: { type: "array" },
-            },
-            required: ["result", "blocking", "notes"],
-          },
+          preflight: VERDICT_PREFLIGHT_SCHEMA,
         },
         required: [...VERDICT_RESPONSE.required, "method", "network"],
       },

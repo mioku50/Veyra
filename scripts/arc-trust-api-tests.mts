@@ -11,6 +11,8 @@ import { trustApiError } from "../lib/x402/trust-api/http.ts";
 import { TrustApiError } from "../lib/x402/trust-api/resource.ts";
 import { requirementsFromKinds, withTrustApiChallenge, withTrustApiPayment, type SupportedKind } from "../lib/x402/trust-api/seller.ts";
 import { TRUST_API_PRICING } from "../lib/x402/trust-api/pricing.ts";
+import { PREFLIGHT_BLOCKING_CODES, PREFLIGHT_PASS_DISCLAIMER } from "../lib/x402/trust-api/preflight.ts";
+import { PREFLIGHT_MEANING_SENTENCE, VERDICT_PREFLIGHT_SCHEMA } from "../lib/x402/trust-api/preflight-schema.ts";
 import { VEYRA_ARC_AGENT_ID, VEYRA_ORIGIN, veyraRegistrationFile } from "../lib/erc8004/veyra-registration.ts";
 import { isVeyraItself } from "../lib/veyra-self.ts";
 import { challengeSchemas } from "../lib/providers/x402-probe.ts";
@@ -392,9 +394,13 @@ if (VEYRA_ARC_PAY_TO) assert.ok(isVeyraItself({ resource: "https://elsewhere.exa
 {
   const document = arcTrustApiOpenApi();
   assert.equal(document.openapi, "3.1.0");
-  assert.deepEqual(Object.keys(document.paths).sort(), Object.values(ARC_TRUST_API).map((entry) => entry.path).sort());
+  assert.deepEqual(
+    Object.keys(document.paths).sort(),
+    [TRUST_API_PRICING.verdict.path, ...Object.values(ARC_TRUST_API).map((entry) => entry.path)].sort(),
+    "The free verdict is documented beside the paid routes",
+  );
   for (const entry of Object.values(ARC_TRUST_API)) {
-    const { get, post: operation } = document.paths[entry.path];
+    const { get, post: operation } = (document.paths as Record<string, any>)[entry.path];
     assert.ok("PAYMENT-REQUIRED" in get.responses[402].headers);
     assert.equal(get.responses[405].headers.Allow.schema.const, "POST");
     assert.equal(operation.parameters[0].name, "PAYMENT-SIGNATURE");
@@ -412,6 +418,96 @@ if (VEYRA_ARC_PAY_TO) assert.ok(isVeyraItself({ resource: "https://elsewhere.exa
   }
   assert.match(document.info.description, /no idempotency key/);
 
+  /* The free verdict: documented, free, and saying what pass means. */
+  const verdictOperation = (document.paths as Record<string, any>)[TRUST_API_PRICING.verdict.path].post;
+  assert.ok(verdictOperation, "POST /api/x402/v1/verdict is documented");
+  assert.ok(!("x-payment-info" in verdictOperation), "The verdict is free: no payment terms");
+  assert.deepEqual(verdictOperation.security, []);
+  assert.equal(PREFLIGHT_MEANING_SENTENCE, PREFLIGHT_PASS_DISCLAIMER, "One sentence for what pass means, everywhere");
+  assert.ok(verdictOperation.description.includes(PREFLIGHT_MEANING_SENTENCE));
+  assert.ok(document.info.description.includes(PREFLIGHT_MEANING_SENTENCE));
+  assert.match(verdictOperation.description, /not an endorsement/);
+  const verdictPreflight = verdictOperation.responses[200].content["application/json"].schema.properties.preflight;
+  assert.deepEqual(verdictPreflight, document.components.schemas.VerdictPreflight);
+  assert.deepEqual(verdictPreflight.properties.checks.items, document.components.schemas.PreflightCheck);
+  assert.deepEqual([...document.components.schemas.PreflightCheck.properties.code.enum], [...PREFLIGHT_BLOCKING_CODES],
+    "The published code list is the engine's, in its order");
+  assert.match(verdictPreflight.description, /not an endorsement/);
+  for (const status of [422, 502]) {
+    const schema = verdictOperation.responses[status].content["application/json"].schema;
+    assert.deepEqual(schema, document.components.schemas.RefusalWithPreflight, `${status} carries a preflight`);
+    assert.ok(schema.required.includes("preflight"));
+  }
+  for (const status of [400, 429, 503]) {
+    const schema = verdictOperation.responses[status].content["application/json"].schema;
+    assert.ok(!("preflight" in schema.properties), `${status} is never a verdict`);
+  }
+  assert.match(verdictOperation.responses[503].description, /not a pass/);
+  /* Every published 200 property survives into the public verdict. */
+  assert.ok(TRUST_API_PRICING.verdict.schema.output.properties.preflight === VERDICT_PREFLIGHT_SCHEMA);
+  assert.ok(!("requesterWallet" in ARC_TRUST_API.select.schema.input.properties), "No clearance, so no wallet to name for one");
+}
+
+/* ---- the public Agent API document: no credentialed route presented as anonymous ---- */
+
+{
+  const spec = JSON.parse(readFileSync(new URL("../public/openapi/veyra-agent-api-v1.json", import.meta.url), "utf8")) as {
+    security?: unknown[];
+    components: { securitySchemes: Record<string, unknown> };
+    paths: Record<string, Record<string, any>>;
+  };
+  const AUTHENTICATES = /\b(authenticateSelectionRequest|authenticateExecutionCaller|authenticateMachineRequest|requireOwnerSession)\(/;
+  const handlerSource = (source: string, method: string) => {
+    const start = source.search(new RegExp(`export (async )?function ${method}\\b|export const ${method}\\b`));
+    if (start < 0) return null;
+    const next = source.slice(start + 1).search(/\nexport /);
+    return next < 0 ? source.slice(start) : source.slice(start, start + 1 + next);
+  };
+  let checked = 0;
+  for (const [path, item] of Object.entries(spec.paths)) {
+    if ("$ref" in item) continue;
+    const file = new URL(`../app${path.replace(/\{([^}]+)\}/g, "[$1]")}/route.ts`, import.meta.url);
+    let source: string;
+    try {
+      source = readFileSync(file, "utf8");
+    } catch {
+      continue; // documented elsewhere than a route file of the same shape
+    }
+    for (const [method, operation] of Object.entries(item)) {
+      const handler = handlerSource(source, method.toUpperCase());
+      if (!handler) continue;
+      const security = operation.security ?? spec.security;
+      if (AUTHENTICATES.test(handler)) {
+        checked += 1;
+        assert.ok(Array.isArray(security) && security.length > 0,
+          `${method.toUpperCase()} ${path} authenticates its caller, so it must not declare security []`);
+        assert.ok(operation.responses?.["401"], `${method.toUpperCase()} ${path} answers 401, so it must document it`);
+        for (const requirement of security as Array<Record<string, unknown>>) {
+          for (const scheme of Object.keys(requirement)) {
+            assert.ok(scheme in spec.components.securitySchemes, `${path}: scheme ${scheme} is defined`);
+          }
+        }
+      }
+      if (/status:\s*401\b|,\s*401\s*\)/.test(handler)) {
+        assert.ok(operation.responses?.["401"], `${method.toUpperCase()} ${path} can answer 401, so it must document it`);
+      }
+    }
+  }
+  assert.ok(checked >= 8, `the credentialed selection and execution routes were found (${checked})`);
+  for (const [path, method] of [
+    ["/api/trust/v1/counterparties/select", "post"],
+    ["/api/trust/v1/selections/{selectionId}/clearance", "post"],
+    ["/api/execution/v1/prepare", "post"],
+    ["/api/execution/v1/{executionId}/execute", "post"],
+    ["/api/execution/v1/autopilot", "post"],
+  ] as const) {
+    const operation = spec.paths[path][method];
+    assert.notDeepEqual(operation.security, [], `${path} is not anonymous`);
+    assert.match(operation.responses["401"].description, /\/api\/x402\/v1\/arc\/select/, `${path} points at the account-free route`);
+  }
+  assert.deepEqual(spec.paths[TRUST_API_PRICING.verdict.path], {
+    $ref: `${ARC_OPENAPI_PATH}#/paths/${TRUST_API_PRICING.verdict.path.replaceAll("/", "~1")}`,
+  }, "The free verdict is referenced from the canonical Arc document");
 }
 
 /* A failed answer still carries the receipt when the facilitator already
