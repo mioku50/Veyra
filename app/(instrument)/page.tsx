@@ -7,11 +7,25 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CheckReadoutSlot, CheckSession, EndpointChecker } from "@/components/home/endpoint-checker";
 import { NovaReturnBanner } from "@/components/home/nova-return-banner";
+import { BarList } from "@/components/instrument/bar-list";
+import { BlockCodeList, BlockStrip } from "@/components/instrument/block-strip";
+import { EXAMPLE_BLOCK, EXAMPLE_PASS } from "@/components/instrument/examples";
+import { formatUtcMinute, formatUtcSecond } from "@/components/instrument/format";
 import { IntegrationTabs } from "@/components/instrument/integration-tabs";
+import { ReadoutPanel } from "@/components/instrument/readout-panel";
+import { SectionHeader, WindowBadge } from "@/components/instrument/section-header";
+import {
+  coverageLine,
+  formatInt,
+  formatShare,
+  payeeDataLine,
+  readIndexView,
+  readStateView,
+} from "@/components/instrument/state-view";
 import { getCachedArcOfferIndexSummary } from "@/lib/discovery/arc-offer-summary-cache";
+import { getCachedArcStateReport } from "@/lib/discovery/arc-state-cache";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
-import { HOME_DESCRIPTION, HOME_HEADLINE, HOME_TITLE } from "@/lib/home-metadata";
-import { ARC_OPENAPI_PATH } from "@/lib/x402/trust-api/arc-mainnet";
+import { HOME_DESCRIPTION, HOME_HEADLINE, HOME_LEDE, HOME_TITLE } from "@/lib/home-metadata";
 import { TRUST_API_MAX_BUDGET_USDC } from "@/lib/x402/trust-api/verdict";
 
 export const dynamic = "force-dynamic";
@@ -32,15 +46,22 @@ export const metadata: Metadata = {
   },
 };
 
-const integer = new Intl.NumberFormat("en-US");
-const utcTimestamp = new Intl.DateTimeFormat("en-GB", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "UTC",
-});
-
+/**
+ * The front door, in the Instrument direction: the check first, then one real
+ * (expired) readout, one real BLOCK, the 7-day index and a State of Arc x402
+ * teaser. Details live on /check/<key> and /state; this page stays short.
+ *
+ * Every figure carries its window and the time it was computed. The PASS and
+ * BLOCK examples are stored production responses, tagged EXPIRED, never a
+ * live answer.
+ */
 export default async function HomePage() {
-  const summary = await getCachedArcOfferIndexSummary();
+  const [summary, report] = await Promise.all([getCachedArcOfferIndexSummary(), getCachedArcStateReport()]);
+  const index = readIndexView(summary);
+  const state = readStateView(report);
+  const dataLine = payeeDataLine(state);
+  const passIssued = formatUtcSecond(EXAMPLE_PASS.view.issuedAt);
+  const blockIssued = formatUtcSecond(EXAMPLE_BLOCK.view.issuedAt);
 
   return (
     <main className="ins-wrap ins-home">
@@ -49,116 +70,219 @@ export default async function HomePage() {
       <CheckSession>
         <section className="ins-hero" id="check" aria-labelledby="home-headline">
           <div className="ins-hero-copy">
-            <p className="ins-label">§01 — Free x402 preflight · Arc Mainnet</p>
-            <h1 id="home-headline">{HOME_HEADLINE}.</h1>
-            <p className="ins-lede">
-              One unpaid probe reads the live HTTP 402 challenge (network, USDC price, payee, method) and compares
-              it with the catalogue and with Veyra&rsquo;s saved checks. You get PASS or BLOCK, with every condition
-              it evaluated.
-            </p>
-            <ol className="ins-steps" aria-label="How the check works">
-              <li>
-                <b>Probe</b>One request, no payment header.
-              </li>
-              <li>
-                <b>Read the 402</b>Network, price, payee, method.
-              </li>
-              <li>
-                <b>Compare</b>Catalogue and Veyra&rsquo;s saved checks.
-              </li>
-              <li>
-                <b>Answer</b>PASS, or BLOCK with the codes.
-              </li>
-            </ol>
+            <div className="ins-hero-head">
+              <p className="ins-label">§01 — Free x402 preflight · Arc Mainnet</p>
+              <h1 id="home-headline">{HOME_HEADLINE}.</h1>
+              <p className="ins-lede">{HOME_LEDE}</p>
+            </div>
+            <div className="ins-hero-aside">
+              <dl className="ins-spec">
+                <div>
+                  <dt className="ins-label">Cost</dt>
+                  <dd>0 USDC</dd>
+                </div>
+                <div>
+                  <dt className="ins-label">Probe</dt>
+                  <dd>1 unpaid</dd>
+                </div>
+                <div>
+                  <dt className="ins-label">Output</dt>
+                  <dd>pass / block</dd>
+                </div>
+                <div>
+                  <dt className="ins-label">Valid for</dt>
+                  <dd>5 min</dd>
+                </div>
+              </dl>
+              <ol className="ins-steps" aria-label="How the check works">
+                <li>
+                  <b>Probe</b>One request, no payment header.
+                </li>
+                <li>
+                  <b>Read the 402</b>Network, price, payee, method.
+                </li>
+                <li>
+                  <b>Compare</b>Catalogue and Veyra&rsquo;s saved checks.
+                </li>
+                <li>
+                  <b>Answer</b>PASS, or BLOCK with the codes.
+                </li>
+              </ol>
+              {dataLine ? (
+                <p className="ins-dataline">
+                  <span className="ins-label">
+                    From the State of Arc x402 · {dataLine.windowDays}-day window
+                    {dataLine.computedAt ? ` · computed ${formatUtcMinute(dataLine.computedAt)}` : ""}
+                  </span>
+                  {dataLine.text}{" "}
+                  <Link className="ins-link" href="/state">
+                    Read the breakdown
+                  </Link>
+                </p>
+              ) : null}
+            </div>
           </div>
           <div className="ins-hero-tool">
-            <EndpointChecker maxBudget={TRUST_API_MAX_BUDGET_USDC} />
-            <IntegrationTabs maxBudget={TRUST_API_MAX_BUDGET_USDC} />
+            <div className="ins-hero-form">
+              <EndpointChecker maxBudget={TRUST_API_MAX_BUDGET_USDC} />
+            </div>
+            <div className="ins-hero-int">
+              <IntegrationTabs maxBudget={TRUST_API_MAX_BUDGET_USDC} />
+            </div>
           </div>
         </section>
 
         <section id="readout" className="ins-sec" aria-label="Readout">
-          <CheckReadoutSlot maxBudget={TRUST_API_MAX_BUDGET_USDC} />
+          <CheckReadoutSlot maxBudget={TRUST_API_MAX_BUDGET_USDC}>
+            <SectionHeader
+              n="02"
+              id="readout-heading"
+              title="Readout — a real check, as returned"
+              meta={<>expired example{passIssued ? ` · issued ${passIssued}` : ""} · run your own above</>}
+            />
+            <ReadoutPanel
+              view={EXAMPLE_PASS.view}
+              budgetUsdc={EXAMPLE_PASS.budgetUsdc}
+              isExample
+              capturedAt={EXAMPLE_PASS.capturedAt}
+              idPrefix="example-pass"
+            />
+          </CheckReadoutSlot>
         </section>
       </CheckSession>
 
-      <section
-        aria-labelledby="arc-index-metrics-heading"
-        className="space-y-3 rounded-2xl border border-white/10 bg-[#0b0f19]/60 p-5"
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="arc-index-metrics-heading" className="text-base font-semibold text-foreground">
-            Observed Arc x402 index
-          </h2>
-          {summary ? (
-            <p className="text-xs text-muted-foreground">
-              As of{" "}
-              <time dateTime={summary.asOf}>
-                {utcTimestamp.format(new Date(summary.asOf))} UTC
-              </time>
-            </p>
-          ) : null}
-        </div>
+      <section className="ins-sec" aria-labelledby="block-heading">
+        <SectionHeader
+          n="03"
+          id="block-heading"
+          title={<>Same endpoint, budget {EXAMPLE_BLOCK.budgetUsdc} USDC</>}
+          meta={<>a real BLOCK{blockIssued ? ` · issued ${blockIssued}` : ""} · expired</>}
+        />
+        <BlockStrip view={EXAMPLE_BLOCK.view} />
+        <BlockCodeList view={EXAMPLE_BLOCK.view} />
+      </section>
 
-        {summary ? (
-          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl border border-white/10 bg-background/60 p-3.5">
-              <dt className="text-xs text-muted-foreground">Arc Mainnet listings</dt>
-              <dd className="mt-1 font-mono text-2xl font-semibold text-foreground">
-                {integer.format(summary.listings)}
-              </dd>
-            </div>
-            <div className="rounded-xl border border-white/10 bg-background/60 p-3.5">
-              <dt className="text-xs text-muted-foreground">Distinct hosts</dt>
-              <dd className="mt-1 font-mono text-2xl font-semibold text-foreground">
-                {integer.format(summary.hosts)}
-              </dd>
-            </div>
-            <div className="rounded-xl border border-white/10 bg-background/60 p-3.5">
-              <dt className="text-xs text-muted-foreground">Checks (7d)</dt>
-              <dd className="mt-1 font-mono text-2xl font-semibold text-foreground">
-                {integer.format(summary.checks7d)}
-              </dd>
-            </div>
-            <div className="rounded-xl border border-white/10 bg-background/60 p-3.5">
-              <dt className="text-xs text-muted-foreground">Valid Arc challenge</dt>
-              <dd className="mt-1 font-mono text-2xl font-semibold text-foreground">
-                {summary.arcChallengeRate7d !== null
-                  ? `${Math.round(summary.arcChallengeRate7d * 100)}%`
-                  : "—"}
-              </dd>
-              {summary.checks7d > 0 && (
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {integer.format(summary.arcChallengeChecks7d)} of {integer.format(summary.checks7d)}
-                </p>
-              )}
-            </div>
-          </dl>
+      <section className="ins-sec" id="index" aria-labelledby="index-heading">
+        <SectionHeader
+          n="04"
+          id="index-heading"
+          title="Observed Arc x402 index"
+          meta={index?.asOf ? <>7-day window · as of {formatUtcMinute(index.asOf)}</> : "not reported"}
+        />
+        {index ? (
+          <>
+            <dl className="ins-idx">
+              <div>
+                <dt className="ins-label">Arc Mainnet listings</dt>
+                <dd>{index.listings !== null ? formatInt(index.listings) : "—"}</dd>
+                <span className="ins-idx-sub">catalogued offers</span>
+              </div>
+              <div>
+                <dt className="ins-label">Distinct hosts</dt>
+                <dd>{index.hosts !== null ? formatInt(index.hosts) : "—"}</dd>
+                <span className="ins-idx-sub">sellers by hostname</span>
+              </div>
+              <div>
+                <dt className="ins-label">
+                  Unpaid checks <WindowBadge days={7} />
+                </dt>
+                <dd>{index.checks7d !== null ? formatInt(index.checks7d) : "—"}</dd>
+                <span className="ins-idx-sub">probes, no payment</span>
+              </div>
+              <div>
+                <dt className="ins-label">
+                  Valid Arc challenge <WindowBadge days={7} />
+                </dt>
+                <dd>{index.arcChallengeRate7d !== null ? formatShare(index.arcChallengeRate7d) : "—"}</dd>
+                <span className="ins-idx-sub">
+                  {index.arcChallengeChecks7d !== null && index.checks7d !== null
+                    ? `${formatInt(index.arcChallengeChecks7d)} of ${formatInt(index.checks7d)} checks`
+                    : "not reported"}
+                </span>
+              </div>
+            </dl>
+            <p className="ins-fine">
+              Sample: {coverageLine(index)}. Refreshed every 10 minutes from unpaid endpoint checks; no USDC is
+              spent and delivery after payment is not tested. Observed by Veyra.
+            </p>
+          </>
         ) : (
-          <p role="status" className="text-sm text-muted-foreground">
-            Live Arc index metrics are temporarily unavailable.
+          <p className="ins-fine" role="status">
+            Index figures are not reported right now. That says nothing about any endpoint.
           </p>
         )}
-
-        <p className="text-xs text-muted-foreground">
-          Refreshed every 10 minutes from unpaid endpoint checks. No USDC is spent and delivery is not tested.
+        <p className="ins-lrow">
+          <Link className="ins-link ins-tap" href="/check">
+            Browse the index →
+          </Link>
         </p>
       </section>
 
-      <footer className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/10 pt-5 text-sm">
-        <Link href="/check" className="font-medium text-primary underline-offset-4 hover:underline">
-          Browse Arc index
-        </Link>
-        <Link href="/state" className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-          State of Arc x402
-        </Link>
-        <Link href="/nova" className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-          Your personal agent (Nova)
-        </Link>
-        <Link href={ARC_OPENAPI_PATH} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-          Trust API OpenAPI
-        </Link>
-      </footer>
+      <section className="ins-sec" id="state" aria-labelledby="state-heading">
+        <SectionHeader
+          n="05"
+          id="state-heading"
+          title="State of Arc x402"
+          meta={
+            state?.computedAt ? (
+              <>
+                {state.kind === "snapshot" ? "snapshot" : "live, recomputed every 10 minutes"} · computed{" "}
+                {formatUtcMinute(state.computedAt)}
+              </>
+            ) : (
+              "not reported"
+            )
+          }
+        />
+        {state && state.priceBuckets.length > 0 ? (
+          <div className="ins-st">
+            <BarList
+              rows={state.priceBuckets}
+              label={`Price per call — ${state.listings !== null ? formatInt(state.listings) : "—"} Arc Mainnet listings${
+                state.listingsDays !== null ? `, ${state.listingsDays}-day window` : ""
+              }`}
+            />
+            {state.hosts.length > 0 ? (
+              <div className="ins-st-hosts">
+                <BarList
+                  rows={state.hosts}
+                  label={`Listings by host — top ${Math.min(5, state.hosts.length)} and the rest${
+                    state.listingsDays !== null ? `, ${state.listingsDays}-day window` : ""
+                  }`}
+                  caption="A host is not an operator: one operator can run several hosts."
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <p className="ins-fine" role="status">
+            The report is not available right now.
+          </p>
+        )}
+        <p className="ins-lrow">
+          <Link className="ins-link ins-tap" href="/state">
+            Read the report →
+          </Link>
+          <a className="ins-link ins-tap" href="/state.json">
+            state.json
+          </a>
+        </p>
+      </section>
+
+      <section className="ins-sec" aria-labelledby="nova-heading">
+        <div className="ins-nova">
+          <h2 className="ins-label" id="nova-heading">
+            Also from Veyra
+          </h2>
+          <p>
+            <strong>Nova</strong> — a personal monitoring agent on Arc. It reads Arc and Circle sources daily and asks
+            you before any spend.
+          </p>
+          <Link className="ins-btn ins-btn-ghost" href="/nova">
+            Open Nova
+          </Link>
+        </div>
+      </section>
     </main>
   );
 }

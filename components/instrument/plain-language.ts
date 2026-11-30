@@ -40,6 +40,11 @@ export const PASS_DOES_NOT_MEAN = [
   "Veyra never pays and never holds funds. You sign every payment in your own x402 client.",
 ] as const;
 
+/** What preflight.result "pass" means, word for word as the API contract's
+ *  preflight.meaning. Shown on /developers and in the field reference. */
+export const PREFLIGHT_MEANING =
+  "pass means no concrete reason not to pay was found. It is not an endorsement of the seller and does not test delivery after payment. Veyra never pays and never holds funds; payment happens in your own x402 client under your own rules.";
+
 export const NEXT_IF_YOU_PAY_TITLE = "If you decide to pay";
 export const NEXT_IF_YOU_PAY_BODY = "Use your own x402 client under your own rules. Veyra never pays and never holds funds.";
 export const NEXT_IF_YOU_PAY =
