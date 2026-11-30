@@ -7,17 +7,33 @@ import { createHash } from "node:crypto";
 import { isAddress } from "viem";
 import { X402_PROBE_LIMITS, challengeDocsUrl, decodePaymentRequiredHeader, parseChallengeAccepts, type X402ProbeExpectation } from "../../providers/x402-probe.ts";
 import { fetchWithSsrfProtection } from "../../seller/ssrf.ts";
+import type { VerdictPreflight } from "./preflight.ts";
 
 export type ProbeMethod = "GET" | "POST";
 
+export type TrustApiErrorContext = {
+  /** The preflight a refusal about the seller carries; absent on input errors. */
+  preflight?: VerdictPreflight;
+  resource?: string;
+  method?: ProbeMethod;
+};
+
 export class TrustApiError extends Error {
+  public readonly preflight?: VerdictPreflight;
+  public readonly resource?: string;
+  public readonly method?: ProbeMethod;
+
   constructor(
     public readonly code: string,
     public readonly status = 400,
     public readonly detail?: string,
+    context: TrustApiErrorContext = {},
   ) {
     super(code);
     this.name = "TrustApiError";
+    this.preflight = context.preflight;
+    this.resource = context.resource;
+    this.method = context.method;
   }
 }
 

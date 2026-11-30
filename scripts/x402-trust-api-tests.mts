@@ -152,6 +152,11 @@ assert.equal(publicVerdict.priceUsdc, 0.001234);
 assert.equal(publicVerdict.resourceKey, resourceKeyFor("GET", canonical));
 assert.equal(publicVerdict.payTo, arcQuote.payTo);
 assert.deepEqual(publicVerdict.probe.catalogDrift, []);
+/* The same 402 also offers the same payee at 0.0015 USDC on Arc: two different
+   Arc offers, so a client could sign either, and preflight blocks. */
+assert.equal(publicVerdict.preflight.result, "block");
+assert.deepEqual(publicVerdict.preflight.blocking.map((signal) => signal.code), ["multiple_arc_offers"]);
+assert.equal(publicVerdict.preflight.offer?.amountAtomic, arcQuote.amount);
 
 methods.length = 0;
 const listed = await readPublicArcChallenge({
@@ -210,6 +215,64 @@ await assert.rejects(computeTrustApiVerdict({
     return Response.json({ accepts }, { status: 402 });
   },
 }), (e: unknown) => e instanceof TrustApiError && e.code === "arc_quote_unavailable");
+
+/* ---- the paid testnet clearance never reads granted with preflight block ---- */
+
+const arcTestnetAccept = {
+  scheme: "exact",
+  network: "eip155:5042002",
+  asset: "0x3600000000000000000000000000000000000000",
+  payTo: "0x1111111111111111111111111111111111111111",
+  amount: "10000",
+  maxTimeoutSeconds: 60,
+};
+const clearanceScenarios: Array<[string, () => Promise<Response>, number]> = [
+  ["clearance-testnet", async () => Response.json({ accepts: [arcTestnetAccept] }, { status: 402 }), 1],
+  ["clearance-over-budget", async () => Response.json({ accepts: [arcTestnetAccept] }, { status: 402 }), 0.001],
+  ["clearance-two-testnet-offers", async () => Response.json({
+    accepts: [arcTestnetAccept, { ...arcTestnetAccept, payTo: "0x9999999999999999999999999999999999999999", amount: "20000" }],
+  }, { status: 402 }), 1],
+  ["clearance-zero-quote", async () => Response.json({ accepts: [{ ...arcTestnetAccept, amount: "0" }] }, { status: 402 }), 1],
+];
+for (const [label, probeFetchImpl, budgetUsdc] of clearanceScenarios) {
+  setByoaClientForTesting(mockObservations([]));
+  const verdict = await computeTrustApiVerdict({
+    resource: canonical, method: "GET", budgetUsdc, probeFetchImpl,
+    requesterWallet: "0x4444444444444444444444444444444444444444",
+  });
+  assert.equal(verdict.preflight.checks.length, 9, label);
+  assert.ok(!(verdict.granted && verdict.preflight.result === "block"),
+    `${label}: granted ${verdict.granted} with preflight ${JSON.stringify(verdict.preflight.blocking)}`);
+  const arcCheck = verdict.preflight.checks.find((check) => check.code === "arc_mainnet_usdc_missing");
+  assert.deepEqual([arcCheck?.status, arcCheck?.reason], ["not_reported", "not_applicable"], label);
+  if (label === "clearance-testnet") {
+    assert.equal(verdict.granted, true);
+    assert.equal(verdict.preflight.result, "pass");
+    assert.equal(verdict.network, "eip155:5042002");
+    assert.equal(verdict.preflight.offer?.network, "eip155:5042002");
+    assert.ok(!verdict.preflight.notes.some((note) => ["no_catalog_reference", "no_saved_check", "reference_unavailable"].includes(note.code)),
+      "Arc mainnet references do not apply to a testnet clearance");
+  }
+}
+/* A price that moved since Veyra's own history is a critical probe failure,
+   and the clearance policy denies it, so the two still agree. */
+const clearanceKey = resourceKeyFor("GET", canonical);
+setByoaClientForTesting(mockObservations([{
+  observation_id: "clearance-history", resource_key: clearanceKey, resource_url: canonical, method: "GET",
+  network: arcTestnetAccept.network, candidate_id: null, observed_pay_to: arcTestnetAccept.payTo,
+  observed_price_usdc: 0.005, observed_asset: arcTestnetAccept.asset, reachable: true, responded_with_402: true,
+  challenge_parseable: true, challenge_transport: "response_body", http_status: 402, http_status_class: "4xx",
+  latency_ms: 100, integrity_score: 90, catalog_drift: [], critical_failure: null, error_category: "none",
+  probe_version: "veyra-x402-probe-v1", probed_at: "2026-11-01T00:00:00.000Z",
+}]));
+const driftedClearance = await computeTrustApiVerdict({
+  resource: canonical, method: "GET", budgetUsdc: 1,
+  probeFetchImpl: async () => Response.json({ accepts: [arcTestnetAccept] }, { status: 402 }),
+});
+assert.equal(driftedClearance.preflight.result, "block");
+assert.deepEqual(driftedClearance.preflight.blocking.map((signal) => signal.code), ["critical_failure"]);
+assert.equal(driftedClearance.granted, false);
+setByoaClientForTesting(mockObservations([]));
 
 /* ---- history and the alert the product is built on ---- */
 

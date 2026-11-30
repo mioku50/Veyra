@@ -12,6 +12,7 @@ import {
   type ObservedAccept,
   type ProbeMethod,
 } from "./resource.ts";
+import { buildRefusalPreflight } from "./preflight.ts";
 
 const METHOD_CACHE_MS = 5 * 60_000;
 const CATALOGUE_TIMEOUT_MS = 3_500;
@@ -72,12 +73,29 @@ export function arcPaymentOptions(accepts: Record<string, unknown>[]): Record<st
     .map(({ raw }) => raw);
 }
 
+export type ArcOfferPair = { payTo: string; amountAtomic: string };
+
+/** Every Arc mainnet USDC accept, as the (payee, amount) pair a client would sign. */
+export function arcOfferPairs(accepts: ObservedAccept[]): ArcOfferPair[] {
+  return accepts.filter(isArcPaymentOption).map((accept) => ({
+    payTo: accept.payTo.toLowerCase(),
+    amountAtomic: accept.amountAtomic,
+  }));
+}
+
 export async function readPublicArcChallenge(input: {
   resource: string;
   method?: unknown;
   lookupMethod?: (resource: string) => Promise<ProbeMethod | null>;
   fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
-}): Promise<{ method: ProbeMethod; accept: ObservedAccept; docsUrl: string | null }> {
+  now?: Date;
+}): Promise<{
+  method: ProbeMethod;
+  accept: ObservedAccept;
+  docsUrl: string | null;
+  /** Every Arc mainnet USDC accept in the challenge that was read. */
+  arcOffers: ArcOfferPair[];
+}> {
   if (!input.resource.startsWith("https://")) {
     throw new TrustApiError("resource_scheme_unsupported", 400, "Use an HTTPS resource URL.");
   }
@@ -93,22 +111,46 @@ export async function readPublicArcChallenge(input: {
     : [preferred, preferred === "POST" ? "GET" : "POST"];
 
   let reachable = false;
-  let offeredPayment = false;
+  let lastStatus: number | null = null;
+  let saw402 = false;
+  let sawAccepts = false;
+  const offeredNetworks: string[] = [];
   for (const method of methods) {
     const challenge = await readX402Challenge(input.resource, method, input.fetchImpl);
     reachable ||= challenge.httpStatus !== null;
+    lastStatus = challenge.httpStatus ?? lastStatus;
     if (challenge.httpStatus !== 402) continue;
-    offeredPayment ||= challenge.accepts.length > 0;
+    saw402 = true;
+    sawAccepts ||= challenge.accepts.length > 0;
+    offeredNetworks.push(...challenge.accepts.map((accept) => accept.network));
     const accept = selectBaselineAccept(challenge.accepts.filter(isArcPaymentOption));
-    if (accept) return { method, accept, docsUrl: challenge.docsUrl };
+    if (accept) {
+      return { method, accept, docsUrl: challenge.docsUrl, arcOffers: arcOfferPairs(challenge.accepts) };
+    }
   }
+  const evaluatedAt = (input.now ?? new Date()).toISOString();
+  const context = { resource: input.resource, method: preferred };
   if (!reachable) {
-    throw new TrustApiError("endpoint_unreachable", 502, "The endpoint did not answer.");
+    throw new TrustApiError("endpoint_unreachable", 502, "The endpoint did not answer.", {
+      ...context,
+      preflight: buildRefusalPreflight({ stage: "unreachable", evaluatedAt }),
+    });
   }
-  if (offeredPayment) {
+  if (sawAccepts) {
     throw new TrustApiError("arc_mainnet_not_offered", 422,
-      "The endpoint offered no usable Arc mainnet USDC option in its live x402 challenge.");
+      "The endpoint offered no usable Arc mainnet USDC option in its live x402 challenge.", {
+        ...context,
+        preflight: buildRefusalPreflight({
+          stage: "no_arc_offer", evaluatedAt, httpStatus: 402, networks: offeredNetworks,
+        }),
+      });
   }
+  /* One public code for both cases, as before; the preflight says which. */
   throw new TrustApiError("no_payable_challenge", 422,
-    "The endpoint published no readable HTTP 402 challenge for the method checked.");
+    "The endpoint published no readable HTTP 402 challenge for the method checked.", {
+      ...context,
+      preflight: saw402
+        ? buildRefusalPreflight({ stage: "unparseable", evaluatedAt, httpStatus: 402 })
+        : buildRefusalPreflight({ stage: "no_402", evaluatedAt, httpStatus: lastStatus }),
+    });
 }
