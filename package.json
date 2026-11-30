@@ -65,6 +65,7 @@
     "guard:sdk-build": "tsc -p sdk/x402-guard/tsconfig.json",
     "guard:sdk-test": "node --experimental-transform-types --no-warnings --test scripts/x402-guard-tests.mts",
     "preflight:test": "node --experimental-transform-types --no-warnings --test scripts/preflight-tests.mts",
+    "verdict-refusal:test": "node --experimental-transform-types --no-warnings --test scripts/verdict-refusal-preflight-tests.mts",
     "machine:agent-example": "node --experimental-transform-types --no-warnings --env-file-if-exists=.env.local examples/machine-agent/github-due-diligence-agent.ts",
     "operations:test": "node --experimental-transform-types --no-warnings scripts/operations-health-tests.mts",
     "seller:ssrf-test": "node --experimental-transform-types --no-warnings scripts/ssrf-protection-tests.mts",

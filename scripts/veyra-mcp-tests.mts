@@ -153,7 +153,35 @@ try {
   assert.equal(answer.preflight?.result, "pass");
   assert.ok(Array.isArray(answer.preflight?.blocking) && answer.preflight.blocking.length === 0);
   assert.ok(Array.isArray(answer.preflight?.notes));
+  assert.equal(answer.preflight?.checks?.length, 9);
+  assert.equal(answer.preflight?.summary?.tripped, 0);
+  assert.equal(answer.preflight?.offer?.network, ARC_MAINNET_NETWORK);
   assert.ok(successfulProbes > 0);
+} finally {
+  setSellerRequestAdapterForTests(null);
+}
+
+/* A refusal about the seller reaches the agent with the same preflight block. */
+setSellerRequestAdapterForTests(async () => {
+  const accepts = [{ network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", amount: "1000", payTo, scheme: "exact", maxTimeoutSeconds: 60 }];
+  const challenge = Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64");
+  return new Response(null, { status: 402, headers: { "PAYMENT-REQUIRED": challenge } });
+});
+try {
+  const refusalRequest = request("tools/call", {
+    name: tools[0],
+    arguments: { resource: localResource, method: "GET" },
+  }, currentVersion, "198.51.100.3");
+  refusalRequest.headers.set("Origin", VEYRA_ORIGIN);
+  const refused = (await (await POST(refusalRequest)).json()).result;
+  assert.equal(refused.isError, true);
+  assert.equal(refused.structuredContent.error.code, "arc_mainnet_not_offered");
+  assert.equal(refused.structuredContent.resource, localResource);
+  assert.equal(refused.structuredContent.method, "GET");
+  assert.equal(refused.structuredContent.preflight.result, "block");
+  assert.deepEqual(refused.structuredContent.preflight.blocking.map(({ code }: { code: string }) => code), ["arc_mainnet_usdc_missing"]);
+  assert.equal(refused.structuredContent.preflight.checks.length, 9);
+  assert.equal(refused.structuredContent.preflight.offer, null);
 } finally {
   setSellerRequestAdapterForTests(null);
 }
@@ -165,6 +193,7 @@ const invalid = await POST(request("tools/call", {
 const invalidTool = (await invalid.json()).result;
 assert.equal(invalidTool.isError, true);
 assert.equal(invalidTool.structuredContent.error.code, "resource_scheme_unsupported");
+assert.equal(invalidTool.structuredContent.preflight, undefined, "input errors carry no preflight");
 
 const limitedCaller = "198.51.100.2";
 for (let index = 0; index < 20; index += 1) assert.ok(consumeFreeCall(limitedCaller).allowed);
@@ -174,4 +203,4 @@ assert.equal((await limited.json()).result.structuredContent.error.code, "rate_l
 const refused = await GET(new Request(endpoint, { headers: { Origin: "https://elsewhere.example.test" } }));
 assert.equal(refused.status, 403);
 
-console.log("veyra mcp: legacy and stateless tool discovery, unsigned Arc verdict and history preview, catalog, refusal and rate limit passed");
+console.log("veyra mcp: legacy and stateless tool discovery, unsigned Arc verdict and history preview, catalog, refusal preflight, refusal and rate limit passed");

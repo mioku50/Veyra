@@ -313,7 +313,7 @@ for (const suite of [
   "x402-payment:test", "execution-ledger:test", "erc8183-client:test",
   "byoa-origin:test", "x402-gateway:test", "payment-rail:test",
   "frontend:audit-test", "arc:c-pilot:test", "arc-index:test", "arc-state:test",
-  "preflight:test", "guard:sdk-test",
+  "preflight:test", "verdict-refusal:test", "guard:sdk-test",
   "arc-infrastructure:test", "adoption:test", "nova-schedule-health:test",
   "navigation:compatibility-test",
 ]) {
