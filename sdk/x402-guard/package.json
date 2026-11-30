@@ -1,13 +1,13 @@
 {
   "name": "veyra-trust-guard",
-  "version": "0.1.0",
-  "description": "Fail-closed x402 preflight guard wrapping fetch using Veyra free verdicts.",
+  "version": "0.1.1",
+  "description": "Fail-closed x402 preflight guard for fetch: asks Veyra's free verdict and releases only the Arc accept it evaluated.",
   "type": "module",
   "license": "Apache-2.0",
   "homepage": "https://agent-commerce-six.vercel.app",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mioku50/Veyra.git",
+    "url": "git+https://github.com/mioku50/Veyra.git",
     "directory": "sdk/x402-guard"
   },
   "keywords": [
@@ -29,7 +29,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
