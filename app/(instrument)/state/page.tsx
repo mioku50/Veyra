@@ -1,9 +1,13 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import type { Metadata } from "next";
 import Link from "next/link";
+import { BarList } from "@/components/instrument/bar-list";
+import { formatUtcMinute } from "@/components/instrument/format";
+import { SectionHeader, WindowBadge } from "@/components/instrument/section-header";
+import { formatInt, formatShare, readStateView } from "@/components/instrument/state-view";
 import { BRAND } from "@/lib/brand";
 import { ARC_STATE_SQL_GITHUB_URL, ARC_STATE_SQL_PATH } from "@/lib/discovery/arc-state";
-import { getCachedArcStateReport } from "@/lib/discovery/arc-state-cache";
+import { getCachedArcStatePayload } from "@/lib/discovery/arc-state-cache";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
 
 export const dynamic = "force-dynamic";
@@ -42,497 +46,401 @@ export const metadata: Metadata = {
   },
 };
 
-const integer = new Intl.NumberFormat("en-US");
-const utcTimestamp = new Intl.DateTimeFormat("en-GB", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "UTC",
-});
-
-function formatRate(rate: number | null): string {
-  return rate === null ? "—" : `${(rate * 100).toFixed(1)}%`;
+function rate(value: number | null): string {
+  return value === null ? "—" : formatShare(value);
 }
 
-function formatRateDelta(delta: number | null): string {
+function rateDelta(delta: number | null): string {
   if (delta === null) return "—";
   const pct = (delta * 100).toFixed(1);
   return delta > 0 ? `+${pct} pp` : `${pct} pp`;
 }
 
-function formatIntDelta(delta: number): string {
-  return delta > 0 ? `+${integer.format(delta)}` : integer.format(delta);
+function intDelta(delta: number): string {
+  return delta > 0 ? `+${formatInt(delta)}` : formatInt(delta);
 }
 
-function widthPercent(share: number | null): string {
-  if (share === null || share <= 0) return "0%";
-  return `${Math.min(100, Math.max(2, Math.round(share * 1000) / 10))}%`;
+function shortAddress(value: string): string {
+  return value.length > 14 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
 }
 
 export default async function StateOfArcX402Page() {
-  const report = await getCachedArcStateReport();
+  const report = await getCachedArcStatePayload();
+  const view = readStateView(report);
+  const computedAt = report ? formatUtcMinute(report.computedAt ?? report.snapshotAt) : null;
+  const kindLine = report
+    ? report.kind === "snapshot"
+      ? `Snapshot ${report.snapshotMonth.slice(0, 7)} · computed ${computedAt ?? "—"}`
+      : `Live, recomputed every 10 minutes · computed ${computedAt ?? "—"}`
+    : null;
+  const checksDays = report?.windows.checksDays ?? 30;
+  const listingsDays = report?.windows.listingsDays ?? 7;
+  const pairs = view?.payeeChangePairs ?? null;
+  const index7d = report?.index7d ?? null;
+  const index7dAsOf = index7d ? formatUtcMinute(index7d.asOf) : null;
 
   return (
-    <main className="mx-auto w-full max-w-4xl space-y-8 px-4 py-8 sm:px-6 sm:py-10">
-      <header className="space-y-3">
-        <p className="text-xs font-medium uppercase tracking-[0.16em] text-sky-300">
-          Arc Mainnet · Observed by {BRAND.name}
+    <main className="ins-wrap ins-state">
+      <header className="ins-page-head">
+        <p className="ins-label">Arc Mainnet · Observed by {BRAND.name}</p>
+        <h1>State of Arc x402</h1>
+        <p className="ins-lede">
+          x402 endpoints catalogued for Arc Mainnet, tested with unpaid HTTP 402 requests. No USDC is sent, and
+          delivery after payment is not tested.
         </p>
-        <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-          State of Arc x402
-        </h1>
-        <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-          Public snapshot of x402 endpoints catalogued for Arc Mainnet and tested via unpaid HTTP
-          402 requests without sending USDC.
-        </p>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
-          {report ? (
-            <span>
-              Snapshot at{" "}
-              <time dateTime={report.snapshotAt} className="font-mono text-foreground">
-                {utcTimestamp.format(new Date(report.snapshotAt))} UTC
-              </time>
-            </span>
-          ) : null}
-          <a
-            href="/state.json"
-            className="font-medium text-primary underline-offset-4 hover:underline"
-          >
+        {kindLine ? <p className="ins-label ins-kind">{kindLine}</p> : null}
+        <p className="ins-lrow">
+          <a href="/state.json" className="ins-link ins-tap">
             Download JSON (/state.json)
           </a>
-          <a
-            href={ARC_STATE_SQL_GITHUB_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="underline-offset-4 hover:text-foreground hover:underline"
-          >
-            Reproducible SQL ({ARC_STATE_SQL_PATH})
+          <a href={ARC_STATE_SQL_GITHUB_URL} target="_blank" rel="noreferrer" className="ins-link ins-tap">
+            Published SQL ({ARC_STATE_SQL_PATH})
           </a>
-          <Link href="/check" className="underline-offset-4 hover:text-foreground hover:underline">
-            Browse endpoint index
+          <Link href="/check" className="ins-link ins-tap">
+            Browse the index
           </Link>
-        </div>
+        </p>
       </header>
 
       {!report ? (
-        <section
-          role="status"
-          className="rounded-2xl border border-white/10 bg-[#0b0f19]/60 p-5 text-sm text-muted-foreground"
-        >
-          Live Arc x402 state metrics are temporarily unavailable. The methodology below remains in
-          effect once the index store responds.
+        <section className="ins-sec" role="status">
+          <p className="ins-fine">
+            The State of Arc x402 figures are not available right now. The methodology below still applies once the
+            index store answers.
+          </p>
         </section>
       ) : (
         <>
-          <section aria-labelledby="state-overview-heading" className="space-y-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 id="state-overview-heading" className="text-base font-semibold text-foreground">
-                Index &amp; unpaid probe summary
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                {report.windows.listingsDays}d active index · {report.windows.checksDays}d unpaid checks
-              </p>
-            </div>
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="min-w-0 rounded-xl border border-white/10 bg-[#0b0f19]/60 p-4">
-                <dt className="text-xs text-muted-foreground">Active listings (7d)</dt>
-                <dd data-testid="state-listings" className="mt-1 font-mono text-2xl font-semibold text-foreground">
-                  {integer.format(report.overview.listings)}
-                </dd>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Across {integer.format(report.overview.distinctHosts)} distinct hosts
-                </p>
+          <section className="ins-sec" aria-labelledby="state-overview-heading">
+            <SectionHeader
+              n="01"
+              id="state-overview-heading"
+              title="Index and unpaid checks"
+              meta={<>{listingsDays}-day listings · {checksDays}-day checks · computed {computedAt ?? "—"}</>}
+            />
+            <dl className="ins-idx">
+              <div>
+                <dt className="ins-label">
+                  Active listings <WindowBadge days={listingsDays} />
+                </dt>
+                <dd data-testid="state-listings">{formatInt(report.overview.listings)}</dd>
+                <span className="ins-idx-sub">across {formatInt(report.overview.distinctHosts)} hosts</span>
               </div>
-              <div className="min-w-0 rounded-xl border border-white/10 bg-[#0b0f19]/60 p-4">
-                <dt className="text-xs text-muted-foreground">Unpaid checks (30d)</dt>
-                <dd data-testid="state-checks" className="mt-1 font-mono text-2xl font-semibold text-foreground">
-                  {integer.format(report.overview.checksInWindow)}
-                </dd>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {integer.format(report.overview.distinctCheckedEndpoints)} distinct endpoints
-                </p>
+              <div>
+                <dt className="ins-label">
+                  Unpaid checks <WindowBadge days={checksDays} />
+                </dt>
+                <dd data-testid="state-checks">{formatInt(report.overview.checksInWindow)}</dd>
+                <span className="ins-idx-sub">{formatInt(report.overview.distinctCheckedEndpoints)} distinct endpoints</span>
               </div>
-              <div className="min-w-0 rounded-xl border border-white/10 bg-[#0b0f19]/60 p-4">
-                <dt className="text-xs text-muted-foreground">Valid Arc 402</dt>
-                <dd data-testid="state-arc-challenge-rate" className="mt-1 font-mono text-2xl font-semibold text-foreground">
-                  {formatRate(report.liveness.arcChallengeRate)}
-                </dd>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {integer.format(report.liveness.arcChallengeCount)} of {integer.format(report.overview.checksInWindow)} checks
-                </p>
+              <div>
+                <dt className="ins-label">
+                  Valid Arc 402 <WindowBadge days={checksDays} />
+                </dt>
+                <dd data-testid="state-arc-challenge-rate">{rate(report.liveness.arcChallengeRate)}</dd>
+                <span className="ins-idx-sub">
+                  {formatInt(report.liveness.arcChallengeCount)} of {formatInt(report.overview.checksInWindow)} checks
+                </span>
               </div>
-              <div className="min-w-0 rounded-xl border border-white/10 bg-[#0b0f19]/60 p-4">
-                <dt className="text-xs text-muted-foreground">Median latency</dt>
-                <dd data-testid="state-latency" className="mt-1 font-mono text-2xl font-semibold text-foreground">
+              <div>
+                <dt className="ins-label">
+                  Median latency <WindowBadge days={checksDays} />
+                </dt>
+                <dd data-testid="state-latency">
                   {report.latency.medianMs !== null ? `${report.latency.medianMs} ms` : "—"}
                 </dd>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                <span className="ins-idx-sub">
                   {report.latency.source === "arc_offer_checks"
-                    ? `n = ${integer.format(report.latency.sampleSize)} unpaid checks`
+                    ? `n = ${formatInt(report.latency.sampleSize)} unpaid checks`
                     : report.latency.source === "x402_endpoint_observations"
-                      ? `Fallback: n = ${integer.format(report.latency.sampleSize)} Arc probes`
-                      : "No latency samples yet"}
-                </p>
+                      ? `fallback: n = ${formatInt(report.latency.sampleSize)} Arc probes`
+                      : "no latency samples yet"}
+                </span>
               </div>
             </dl>
-
-            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3.5">
-                <dt className="text-xs text-muted-foreground">Reachable HTTP response</dt>
-                <dd className="mt-1 flex items-baseline justify-between gap-2 font-mono text-lg font-semibold text-foreground">
-                  <span>{formatRate(report.liveness.reachableRate)}</span>
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {integer.format(report.liveness.reachableCount)} / {integer.format(report.overview.checksInWindow)}
-                  </span>
-                </dd>
-              </div>
-              <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3.5">
-                <dt className="text-xs text-muted-foreground">Returned HTTP 402</dt>
-                <dd className="mt-1 flex items-baseline justify-between gap-2 font-mono text-lg font-semibold text-foreground">
-                  <span>{formatRate(report.liveness.http402Rate)}</span>
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {integer.format(report.liveness.http402Count)} / {integer.format(report.overview.checksInWindow)}
-                  </span>
-                </dd>
-              </div>
-              <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3.5">
-                <dt className="text-xs text-muted-foreground">Listed at exactly 0.10 USDC</dt>
-                <dd data-testid="state-exact-ten-cents" className="mt-1 flex items-baseline justify-between gap-2 font-mono text-lg font-semibold text-foreground">
-                  <span>{formatRate(report.pricing.exactTenCentsShare)}</span>
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {integer.format(report.pricing.exactTenCentsCount)} / {integer.format(report.overview.listings)}
-                  </span>
-                </dd>
-              </div>
-            </dl>
+            <div className="ins-table-wrap ins-gap" tabIndex={0} role="region" aria-label="Liveness of unpaid checks">
+              <table className="ins-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Liveness, {checksDays}-day window</th>
+                    <th scope="col" className="ins-num">Rate</th>
+                    <th scope="col" className="ins-num">Checks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Reachable HTTP response</td>
+                    <td className="ins-num">{rate(report.liveness.reachableRate)}</td>
+                    <td className="ins-num">
+                      {formatInt(report.liveness.reachableCount)} / {formatInt(report.overview.checksInWindow)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Returned HTTP 402</td>
+                    <td className="ins-num">{rate(report.liveness.http402Rate)}</td>
+                    <td className="ins-num">
+                      {formatInt(report.liveness.http402Count)} / {formatInt(report.overview.checksInWindow)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Valid Arc Mainnet USDC challenge</td>
+                    <td className="ins-num">{rate(report.liveness.arcChallengeRate)}</td>
+                    <td className="ins-num">
+                      {formatInt(report.liveness.arcChallengeCount)} / {formatInt(report.overview.checksInWindow)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </section>
 
-          <section
-            aria-labelledby="state-drift-heading"
-            className="space-y-4 rounded-2xl border border-white/10 bg-[#0b0f19]/60 p-5"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 id="state-drift-heading" className="text-base font-semibold text-foreground">
-                Catalog drift &amp; observed term changes
-              </h2>
-              <span className="text-xs text-muted-foreground">Live 402 vs catalogued terms</span>
+          <section className="ins-sec" aria-labelledby="state-drift-heading">
+            <SectionHeader
+              n="02"
+              id="state-drift-heading"
+              title="Catalogue drift and payee changes"
+              meta={<>live 402 vs catalogued terms · {checksDays}-day window</>}
+            />
+            <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Catalogue drift">
+              <table className="ins-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Drift, per check</th>
+                    <th scope="col" className="ins-num">Rate</th>
+                    <th scope="col" className="ins-num">Checks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Any catalogue drift</td>
+                    <td className="ins-num" data-testid="state-drift-any">{rate(report.drift.anyRate)}</td>
+                    <td className="ins-num">{formatInt(report.drift.anyCount)}</td>
+                  </tr>
+                  <tr>
+                    <td>Payee differs from catalogue</td>
+                    <td className="ins-num" data-testid="state-drift-payee">{rate(report.drift.paytoChangedRate)}</td>
+                    <td className="ins-num">{formatInt(report.drift.paytoChangedCount)}</td>
+                  </tr>
+                  <tr>
+                    <td>Price differs from catalogue</td>
+                    <td className="ins-num" data-testid="state-drift-price">{rate(report.drift.priceChangedRate)}</td>
+                    <td className="ins-num">{formatInt(report.drift.priceChangedCount)}</td>
+                  </tr>
+                  <tr>
+                    <td>Rail differs from catalogue</td>
+                    <td className="ins-num">{rate(report.drift.railChangedRate)}</td>
+                    <td className="ins-num">{formatInt(report.drift.railChangedCount)}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
 
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3.5">
-                <dt className="text-xs text-muted-foreground">Any catalog drift</dt>
-                <dd data-testid="state-drift-any" className="mt-1 font-mono text-xl font-semibold text-foreground">
-                  {formatRate(report.drift.anyRate)}
-                </dd>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {integer.format(report.drift.anyCount)} checks
-                </p>
+            <h3 className="ins-subhead">Payee mismatches by payee pair</h3>
+            <p className="ins-fine">
+              A host is not an operator: one operator can run many hosts and rotate payees across them. A per-check
+              rate therefore overstates how many sellers change payee, so the mismatches are broken down by the pair of
+              payees on either side.
+            </p>
+            {pairs && pairs.length > 0 ? (
+              <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Payee mismatches by payee pair">
+                <table className="ins-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Payee pair</th>
+                      <th scope="col" className="ins-num">Checks</th>
+                      <th scope="col" className="ins-num">Share</th>
+                      <th scope="col" className="ins-num">Endpoints</th>
+                      <th scope="col" className="ins-num">Hosts</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pairs.map((pair) => (
+                      <tr key={pair.payees.join(":")}>
+                        <td title={pair.payees.join(" ↔ ")}>
+                          {shortAddress(pair.payees[0])} ↔ {shortAddress(pair.payees[1])}
+                        </td>
+                        <td className="ins-num">{formatInt(pair.events)}</td>
+                        <td className="ins-num">{pair.share !== null ? formatShare(pair.share) : "—"}</td>
+                        <td className="ins-num">{pair.endpoints !== null ? formatInt(pair.endpoints) : "—"}</td>
+                        <td className="ins-num">{pair.hosts !== null ? formatInt(pair.hosts) : "not reported"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3.5">
-                <dt className="text-xs text-muted-foreground">Payee mismatch</dt>
-                <dd data-testid="state-drift-payee" className="mt-1 font-mono text-xl font-semibold text-foreground">
-                  {formatRate(report.drift.paytoChangedRate)}
-                </dd>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {integer.format(report.drift.paytoChangedCount)} checks
-                </p>
-              </div>
-              <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3.5">
-                <dt className="text-xs text-muted-foreground">Price mismatch</dt>
-                <dd data-testid="state-drift-price" className="mt-1 font-mono text-xl font-semibold text-foreground">
-                  {formatRate(report.drift.priceChangedRate)}
-                </dd>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {integer.format(report.drift.priceChangedCount)} checks
-                </p>
-              </div>
-              <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3.5">
-                <dt className="text-xs text-muted-foreground">Rail mismatch</dt>
-                <dd className="mt-1 font-mono text-xl font-semibold text-foreground">
-                  {formatRate(report.drift.railChangedRate)}
-                </dd>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {integer.format(report.drift.railChangedCount)} checks
-                </p>
-              </div>
-            </dl>
+            ) : (
+              <p className="ins-fine" role="status">
+                {report.drift.paytoChangedCount === 0
+                  ? "No payee mismatch in this window."
+                  : "Breakdown not reported for these figures."}
+              </p>
+            )}
+            <p className="ins-fine">
+              {formatInt(report.drift.paytoChangedEndpoints ?? 0)} distinct endpoints had at least one payee mismatch in
+              the {checksDays}-day window.
+            </p>
 
-            <div className="grid grid-cols-1 gap-3 border-t border-white/10 pt-4 sm:grid-cols-2">
-              <div className="min-w-0 space-y-1.5 rounded-xl border border-white/10 bg-background/50 p-3.5">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Within 30d window (repeat checks)
-                </h3>
-                <p className="text-sm text-foreground">
-                  <span className="font-mono font-semibold">
-                    {integer.format(report.changes.withinWindow.payeeChangeEvents)}
-                  </span>{" "}
-                  payee transitions across{" "}
-                  <span className="font-mono">
-                    {integer.format(report.changes.withinWindow.endpointsWithPayeeChange)}
-                  </span>{" "}
-                  endpoints
-                </p>
-                <p className="text-sm text-foreground">
-                  <span className="font-mono font-semibold">
-                    {integer.format(report.changes.withinWindow.priceChangeEvents)}
-                  </span>{" "}
-                  price transitions across{" "}
-                  <span className="font-mono">
-                    {integer.format(report.changes.withinWindow.endpointsWithPriceChange)}
-                  </span>{" "}
-                  endpoints
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {integer.format(report.changes.withinWindow.endpointsWithMultipleChecks)} endpoints
-                  checked more than once in this window.
+            <div className="ins-st2">
+              <div>
+                <h3 className="ins-subhead">Within the {checksDays}-day window</h3>
+                <p className="ins-fine">
+                  {formatInt(report.changes.withinWindow.payeeChangeEvents)} payee transitions across{" "}
+                  {formatInt(report.changes.withinWindow.endpointsWithPayeeChange)} endpoints;{" "}
+                  {formatInt(report.changes.withinWindow.priceChangeEvents)} price transitions across{" "}
+                  {formatInt(report.changes.withinWindow.endpointsWithPriceChange)} endpoints.{" "}
+                  {formatInt(report.changes.withinWindow.endpointsWithMultipleChecks)} endpoints were checked more than
+                  once.
                 </p>
               </div>
-
-              <div className="min-w-0 space-y-1.5 rounded-xl border border-white/10 bg-background/50 p-3.5">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Since prior monthly snapshot
-                </h3>
+              <div>
+                <h3 className="ins-subhead">Since the prior stored snapshot</h3>
                 {report.changes.sincePriorSnapshot ? (
-                  <>
-                    <p className="text-xs text-muted-foreground">
-                      Compared against {report.changes.sincePriorSnapshot.priorSnapshotMonth} snapshot
-                    </p>
-                    <p className="text-sm text-foreground">
-                      Listings:{" "}
-                      <span className="font-mono font-semibold">
-                        {formatIntDelta(report.changes.sincePriorSnapshot.listingsDelta)}
-                      </span>{" "}
-                      · Hosts:{" "}
-                      <span className="font-mono font-semibold">
-                        {formatIntDelta(report.changes.sincePriorSnapshot.distinctHostsDelta)}
-                      </span>{" "}
-                      · Drift rate:{" "}
-                      <span className="font-mono font-semibold">
-                        {formatRateDelta(report.changes.sincePriorSnapshot.driftAnyRateDelta)}
-                      </span>
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Since snapshot:{" "}
-                      {integer.format(report.changes.sincePriorSnapshot.payeeChangeEventsSincePrior)}{" "}
-                      payee transitions,{" "}
-                      {integer.format(report.changes.sincePriorSnapshot.priceChangeEventsSincePrior)}{" "}
-                      price transitions.
-                    </p>
-                  </>
+                  <p className="ins-fine">
+                    Compared with the {report.changes.sincePriorSnapshot.priorSnapshotMonth.slice(0, 7)} snapshot:
+                    listings {intDelta(report.changes.sincePriorSnapshot.listingsDelta)}, hosts{" "}
+                    {intDelta(report.changes.sincePriorSnapshot.distinctHostsDelta)}, drift rate{" "}
+                    {rateDelta(report.changes.sincePriorSnapshot.driftAnyRateDelta)};{" "}
+                    {formatInt(report.changes.sincePriorSnapshot.payeeChangeEventsSincePrior)} payee and{" "}
+                    {formatInt(report.changes.sincePriorSnapshot.priceChangeEventsSincePrior)} price transitions since.
+                  </p>
                 ) : (
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    Initial snapshot month ({report.snapshotMonth}). Month-over-month deltas against
-                    the previous saved snapshot will appear once a prior month exists in{" "}
-                    <code className="font-mono text-foreground">arc_state_snapshots</code>.
+                  <p className="ins-fine">
+                    No earlier monthly snapshot is stored yet, so there is nothing to compare with.
                   </p>
                 )}
               </div>
             </div>
           </section>
 
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-            <section
-              aria-labelledby="state-concentration-heading"
-              className="min-w-0 space-y-4 rounded-2xl border border-white/10 bg-[#0b0f19]/60 p-5"
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 id="state-concentration-heading" className="text-base font-semibold text-foreground">
-                  Host concentration
-                </h2>
-                <span className="font-mono text-xs text-muted-foreground">
-                  Top 1: {formatRate(report.concentration.top1Share)} · Top 5:{" "}
-                  {formatRate(report.concentration.top5Share)}
-                </span>
-              </div>
-              {report.concentration.top5Hosts.length ? (
-                <ul className="space-y-3">
-                  {report.concentration.top5Hosts.map((host) => (
-                    <li key={host.hostname} className="space-y-1">
-                      <div className="flex items-baseline justify-between gap-2 text-xs">
-                        <span className="min-w-0 break-all font-mono text-foreground">
-                          {host.hostname}
-                        </span>
-                        <span className="shrink-0 font-mono text-muted-foreground">
-                          {integer.format(host.listings)} ({formatRate(host.share)})
-                        </span>
-                      </div>
-                      <div className="h-2 overflow-hidden rounded-full bg-white/5">
-                        <div
-                          className="h-full rounded-full bg-sky-400/80"
-                          style={{ width: widthPercent(host.share) }}
-                        />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+          <section className="ins-sec" aria-labelledby="state-market-heading">
+            <SectionHeader
+              n="03"
+              id="state-market-heading"
+              title="Prices, hosts and sources"
+              meta={<>{listingsDays}-day listings · computed {computedAt ?? "—"}</>}
+            />
+            <div className="ins-st">
+              {view && view.priceBuckets.length > 0 ? (
+                <BarList
+                  rows={view.priceBuckets}
+                  label={`Listed price per call — ${formatInt(report.overview.listings)} listings, ${listingsDays}-day window`}
+                  caption={`Exactly 0.10 USDC: ${rate(report.pricing.exactTenCentsShare)} (${formatInt(report.pricing.exactTenCentsCount)} of ${formatInt(report.overview.listings)}).`}
+                />
               ) : (
-                <p className="text-xs text-muted-foreground">No active hosts in window.</p>
+                <p className="ins-fine">Price buckets not reported.</p>
               )}
-            </section>
-
-            <section
-              aria-labelledby="state-methods-sources-heading"
-              className="min-w-0 space-y-4 rounded-2xl border border-white/10 bg-[#0b0f19]/60 p-5"
-            >
-              <h2 id="state-methods-sources-heading" className="text-base font-semibold text-foreground">
-                Methods &amp; index sources
-              </h2>
-              <div className="space-y-2">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  HTTP method split
-                </p>
-                <div className="grid grid-cols-2 gap-3">
-                  {(["GET", "POST"] as const).map((method) => (
-                    <div key={method} className="rounded-xl border border-white/10 bg-background/60 p-3">
-                      <p className="font-mono text-xs text-muted-foreground">{method}</p>
-                      <p className="mt-1 font-mono text-lg font-semibold text-foreground">
-                        {formatRate(report.methods[method].share)}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {integer.format(report.methods[method].count)} listings
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="space-y-2 border-t border-white/10 pt-3">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Catalog sources (listings may appear in multiple)
-                </p>
-                <dl className="grid grid-cols-3 gap-2 text-xs">
-                  {(["circle", "bazaar", "erc8004"] as const).map((source) => (
-                    <div key={source} className="rounded-xl border border-white/10 bg-background/60 p-2.5">
-                      <dt className="font-mono text-muted-foreground">{source}</dt>
-                      <dd className="mt-1 font-mono text-sm font-semibold text-foreground">
-                        {integer.format(report.sources[source].count)}
-                      </dd>
-                      <p className="text-[11px] text-muted-foreground">
-                        {formatRate(report.sources[source].share)}
-                      </p>
-                    </div>
-                  ))}
-                </dl>
-                <p className="text-xs text-muted-foreground">
-                  Multi-source listings:{" "}
-                  <span className="font-mono text-foreground">
-                    {integer.format(report.sources.multiSourceCount)}
-                  </span>
-                </p>
-              </div>
-            </section>
-          </div>
-
-          <section
-            aria-labelledby="state-pricing-heading"
-            className="space-y-4 rounded-2xl border border-white/10 bg-[#0b0f19]/60 p-5"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 id="state-pricing-heading" className="text-base font-semibold text-foreground">
-                Listed price distribution (Arc Mainnet USDC)
-              </h2>
-              <span className="text-xs text-muted-foreground">
-                Exact 0.10 USDC cluster: {formatRate(report.pricing.exactTenCentsShare)}
-              </span>
+              {view && view.hosts.length > 0 ? (
+                <BarList
+                  rows={view.hosts}
+                  label={`Listings by host — top 5 and the rest, ${listingsDays}-day window`}
+                  caption={`Top host ${rate(report.concentration.top1Share)} · top 5 ${rate(report.concentration.top5Share)}. A host is not an operator.`}
+                />
+              ) : (
+                <p className="ins-fine">No active hosts in the window.</p>
+              )}
             </div>
-            <ul className="space-y-2.5">
-              {report.pricing.buckets.map((bucket) => (
-                <li key={bucket.id} className="space-y-1">
-                  <div className="flex items-baseline justify-between gap-2 text-xs">
-                    <span className="text-foreground">{bucket.label}</span>
-                    <span className="shrink-0 font-mono text-muted-foreground">
-                      {integer.format(bucket.count)} ({formatRate(bucket.share)})
-                    </span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-white/5">
-                    <div
-                      className="h-full rounded-full bg-primary/80"
-                      style={{ width: widthPercent(bucket.share) }}
-                    />
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <div className="ins-st2">
+              {view && view.sources.length > 0 ? (
+                <BarList
+                  rows={view.sources}
+                  label={`Catalogue sources — a listing can appear in several, ${listingsDays}-day window`}
+                  caption={`${formatInt(report.sources.multiSourceCount)} listings appear in more than one source.`}
+                />
+              ) : null}
+              <BarList
+                rows={(["GET", "POST"] as const).map((method) => ({
+                  id: method,
+                  label: method,
+                  count: report.methods[method].count,
+                  share: report.methods[method].share,
+                }))}
+                label={`HTTP method — ${listingsDays}-day window`}
+              />
+            </div>
           </section>
         </>
       )}
 
-      <section
-        id="methodology"
-        aria-labelledby="state-methodology-heading"
-        className="space-y-4 rounded-2xl border border-white/10 bg-[#0b0f19]/60 p-5"
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="state-methodology-heading" className="text-base font-semibold text-foreground">
-            Methodology &amp; reproducibility
-          </h2>
-          <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2.5 py-0.5 text-xs font-medium text-sky-300">
-            Observed by {BRAND.name}
-          </span>
-        </div>
-
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          All figures on this page are <strong className="font-semibold text-foreground">observed by {BRAND.name}</strong>{" "}
-          from public catalog listings and unpaid endpoint checks. Each check sends{" "}
-          <strong className="font-semibold text-foreground">one unpaid HTTP request</strong> using
-          the catalogued method, without payment credentials and without spending USDC. An unpaid
-          check inspects only the live HTTP 402 payment challenge and{" "}
-          <strong className="font-semibold text-foreground">
-            says nothing about whether the seller delivers the result after payment
-          </strong>
-          .
-        </p>
-
-        <dl className="grid grid-cols-1 gap-4 text-xs sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <dt className="font-semibold text-foreground">Sources &amp; windows</dt>
-            <dd className="leading-relaxed text-muted-foreground">
-              Index sources recorded verbatim as <code className="font-mono text-foreground">circle</code>,{" "}
-              <code className="font-mono text-foreground">bazaar</code>, and{" "}
-              <code className="font-mono text-foreground">erc8004</code>. Active listings cover a
-              rolling 7-day catalog window; unpaid checks cover a rolling 30-day window.
-            </dd>
-          </div>
-          <div className="space-y-1.5">
-            <dt className="font-semibold text-foreground">Exclusions</dt>
-            <dd className="leading-relaxed text-muted-foreground">
-              Templated URLs, query-bearing URLs, IP literals, non-HTTPS endpoints, private hosts,
-              non-Arc-Mainnet offers, and zero-address payees are excluded. Empty-request live
-              quotes of 0 atomic units are recorded as dynamic quotes rather than price drift.
-            </dd>
-          </div>
-          <div className="space-y-1.5 sm:col-span-2">
-            <dt className="font-semibold text-foreground">Known limitations</dt>
-            <dd className="leading-relaxed text-muted-foreground">
-              Unpaid checks run in leased batches (up to 72 endpoints per worker run, max 24 per host,
-              72-hour recheck cadence), so check coverage lags catalog ingestion. Catalog drift
-              indicates disagreement between catalogued terms and the live 402 response, which can
-              come from stale catalog metadata or endpoint changes. Per-check latency collection on{" "}
-              <code className="font-mono text-foreground">arc_offer_checks</code> starts in November
-              2026; when that column has zero samples in the window, median latency falls back to{" "}
-              <code className="font-mono text-foreground">x402_endpoint_observations</code>.
-            </dd>
-          </div>
-        </dl>
-
-        <div className="space-y-2 border-t border-white/10 pt-3 text-xs text-muted-foreground">
+      <section className="ins-sec" id="methodology" aria-labelledby="state-methodology-heading">
+        <SectionHeader n="04" id="state-methodology-heading" title="Methodology" meta={<>Observed by {BRAND.name}</>} />
+        <div className="ins-prose">
           <p>
-            Every metric above matches the published SQL query at{" "}
-            <a
-              href={ARC_STATE_SQL_GITHUB_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="font-mono text-foreground underline underline-offset-4"
-            >
+            Every figure here is observed by {BRAND.name} from public catalogue listings and unpaid endpoint checks.
+            Each check sends one unpaid HTTP request with the catalogued method, without payment credentials and
+            without spending USDC. It reads only the live HTTP 402 payment challenge and says nothing about whether the
+            seller delivers the result after payment.
+          </p>
+          <h3>Exclusions</h3>
+          <ul>
+            {(report?.methodology.exclusions ?? []).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <h3>Limitations</h3>
+          <ul>
+            {(report?.methodology.limitations ?? [])
+              // Said once, in the paragraph below.
+              .filter((line) => !line.startsWith("Only aggregates are stored"))
+              .map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <p>
+            Only aggregates are stored. Checks are deleted after 30 days and listings are overwritten, so these figures
+            cannot be recomputed from the tables later. The published SQL at{" "}
+            <a href={ARC_STATE_SQL_GITHUB_URL} target="_blank" rel="noreferrer" className="ins-link">
               {ARC_STATE_SQL_PATH}
             </a>{" "}
-            and the machine-readable payload at{" "}
-            <a href="/state.json" className="font-mono text-foreground underline underline-offset-4">
-              /state.json
-            </a>
-            . Monthly snapshots in <code className="font-mono text-foreground">arc_state_snapshots</code>{" "}
-            preserve <code className="font-mono text-foreground">snapshotAt</code> so figures can be
-            recalculated deterministically.
+            shows how each figure is computed; <a href="/state.json" className="ins-link">/state.json</a> serves the
+            same object this page renders, and <code>/state.json?month=YYYY-MM</code> serves a stored monthly snapshot.
           </p>
         </div>
+      </section>
+
+      <section className="ins-sec" aria-labelledby="state-colophon-heading">
+        <SectionHeader n="05" id="state-colophon-heading" title="Colophon" meta="every figure, its window and its time" />
+        <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Colophon">
+          <table className="ins-table">
+            <thead>
+              <tr>
+                <th scope="col">Figure</th>
+                <th scope="col">Window</th>
+                <th scope="col">Computed</th>
+                <th scope="col">JSON key</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ["Active listings, hosts, prices, sources, methods", `${listingsDays} days`, computedAt, "overview.listings, pricing, concentration, sources, methods"],
+                ["Unpaid checks, liveness, latency", `${checksDays} days`, computedAt, "overview.checksInWindow, liveness, latency"],
+                ["Catalogue drift and payee pairs", `${checksDays} days`, computedAt, "drift, drift.payeeChangePairs"],
+                ["Changes since the prior snapshot", "since the prior stored month", computedAt, "changes.sincePriorSnapshot"],
+                ["Home page index gauges", "7 days", index7dAsOf, "index7d"],
+              ].map(([figure, window, at, key]) => (
+                <tr key={figure as string}>
+                  <td>{figure}</td>
+                  <td>{window}</td>
+                  <td>{at ?? "not reported"}</td>
+                  <td>
+                    <code>{key}</code>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="ins-fine">
+          {report?.kind === "snapshot"
+            ? "These figures are a stored monthly snapshot and do not change."
+            : "These figures are live: recomputed from the tables every 10 minutes, not a stored monthly snapshot."}{" "}
+          <a href="/state.json" className="ins-link">
+            /state.json
+          </a>{" "}
+          ·{" "}
+          <a href={ARC_STATE_SQL_GITHUB_URL} target="_blank" rel="noreferrer" className="ins-link">
+            {ARC_STATE_SQL_PATH}
+          </a>
+        </p>
       </section>
     </main>
   );
