@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 /**
  * Paid, on Arc mainnet. The same archive as `/api/x402/v1/history`, paid in
  * USDC on Arc through Circle's mainnet Gateway, to Veyra's own wallet. It
- * takes no credits.
+ * takes no credits, and it answers from Arc mainnet USDC observations only.
  */
 const TERMS: TrustApiRouteOptions = {
   endpoint: ARC_TRUST_API.history.path,
@@ -29,7 +29,9 @@ export const POST = withTrustApiPayment((request: NextRequest, payment) => {
   if (payment.paidWith === "usdc" && payment.network === ARC_MAINNET_NETWORK) {
     recordAdoptionEvent(request.headers, "paid_history");
   }
-  return answerHistory(request);
+  /* Arc mainnet USDC observations only: rows from other networks' offers
+     would show payee and price changes that never happened on Arc. */
+  return answerHistory(request, "arc");
 }, TERMS);
 
 /** A GET reads the challenge and is never charged: see withTrustApiChallenge. */

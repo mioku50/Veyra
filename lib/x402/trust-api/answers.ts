@@ -9,6 +9,7 @@ import {
 } from "../../counterparty-selection/marketplace.ts";
 import { CounterpartySelectionError } from "../../counterparty-selection/service.ts";
 import { ARC_MAINNET_NETWORK } from "./arc-mainnet.ts";
+import { ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.ts";
 import { buildCircleRecipientAllowlistCommand } from "./circle-policy.ts";
 import { attesterConfigured } from "./clearance-ledger.ts";
 import { readJsonBody, trustApiError, TRUST_API_HEADERS } from "./http.ts";
@@ -31,11 +32,25 @@ export function checkHistoryRequest(body: Record<string, unknown>) {
   return { resource, method, resourceKey: resourceKeyFor(method, resource) };
 }
 
-export async function answerHistory(request: NextRequest): Promise<NextResponse> {
+/** The payment option `history` reads on each rail. On Arc mainnet it is Arc
+ *  USDC only: the archive also holds what other networks' offers said, and a
+ *  Base payee next to an Arc payee is not a payee change. */
+export function historyPaymentOption(rail: TrustApiRail): { network: string; asset: string } | undefined {
+  return rail === "arc" ? { network: ARC_MAINNET_NETWORK, asset: ARC_MAINNET_USDC_ADDRESS } : undefined;
+}
+
+type ObservationLoader = typeof loadEndpointObservations;
+
+export async function answerHistory(
+  request: NextRequest,
+  rail: TrustApiRail = "testnets",
+  deps: { loadObservations?: ObservationLoader } = {},
+): Promise<NextResponse> {
   try {
     const { resource, method, resourceKey } = checkHistoryRequest(await readJsonBody(request));
 
-    const rows = await loadEndpointObservations(resourceKey);
+    const load = deps.loadObservations ?? loadEndpointObservations;
+    const rows = await load(resourceKey, undefined, historyPaymentOption(rail));
     return NextResponse.json(historyAnswer({ resource, method, resourceKey }, summariseEndpointHistory(resourceKey, rows)), { headers: TRUST_API_HEADERS });
   } catch (error) {
     return trustApiError(error);

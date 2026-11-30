@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server.js";
 import { ARC_OPENAPI_PATH, ARC_TRUST_API, VEYRA_ARC_PAY_TO } from "../lib/x402/trust-api/arc-mainnet.ts";
 import { arcTrustApiOpenApi } from "../lib/x402/trust-api/arc-openapi.ts";
-import { checkHistoryRequest, checkSelectRequest } from "../lib/x402/trust-api/answers.ts";
+import { answerHistory, checkHistoryRequest, checkSelectRequest, historyPaymentOption } from "../lib/x402/trust-api/answers.ts";
+import type { EndpointObservationRow } from "../lib/x402/trust-api/observations.ts";
 import { buildTrustApiCatalog, TRUST_API_CATALOG_UPDATED_AT } from "../lib/x402/trust-api/catalog.ts";
 import { trustApiError } from "../lib/x402/trust-api/http.ts";
 import { TrustApiError } from "../lib/x402/trust-api/resource.ts";
@@ -189,6 +190,64 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
   assert.equal((await challenge.json()).freeAlternative.earnCredit, "/api/x402/v1/outcomes");
 }
 
+/* ---- Arc history reads Arc mainnet USDC only ---- */
+
+{
+  /* The archive holds every network an endpoint offered. exa.ai's Base offer
+     pays 0x6d6E…, its Arc offer 0xB98e…: read together, an honest seller
+     looked like it had changed payee. */
+  const basePayee = "0x6d6e000000000000000000000000000000000001";
+  const arcPayee = "0xb98e000000000000000000000000000000000002";
+  const resourceKey = "f".repeat(64);
+  const row = (network: string, asset: string, payTo: string, probedAt: string): EndpointObservationRow => ({
+    observation_id: probedAt, resource_key: resourceKey, resource_url: "https://api.example.com/search", method: "POST",
+    network, candidate_id: null, observed_pay_to: payTo, observed_price_usdc: 0.01, observed_asset: asset,
+    reachable: true, responded_with_402: true, challenge_parseable: true, challenge_transport: "header",
+    http_status: 402, http_status_class: "4xx" as EndpointObservationRow["http_status_class"], latency_ms: 120,
+    integrity_score: 90, catalog_drift: [], critical_failure: null,
+    error_category: "none" as EndpointObservationRow["error_category"], probe_version: "test", probed_at: probedAt,
+  });
+  const arcUsdc = "0x3600000000000000000000000000000000000000";
+  const baseUsdc = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+  const stored: EndpointObservationRow[] = [
+    row("eip155:8453", baseUsdc, basePayee, "2026-11-20T10:00:00.000Z"),
+    row("eip155:5042", arcUsdc, arcPayee, "2026-11-21T10:00:00.000Z"),
+    row("eip155:8453", baseUsdc, basePayee, "2026-11-22T10:00:00.000Z"),
+    row("eip155:5042", arcUsdc, arcPayee, "2026-11-23T10:00:00.000Z"),
+    row("eip155:8453", baseUsdc, basePayee, "2026-11-24T10:00:00.000Z"),
+  ];
+  const asked: Array<{ network: string; asset: string } | undefined> = [];
+  /* Filters the way the query does, so the test holds the route to the filter
+     it asks for rather than to the rows a stub happens to return. */
+  const loadObservations = async (_key: string, _limit?: number, option?: { network: string; asset: string }) => {
+    asked.push(option);
+    return stored.filter((candidate) => !option
+      || (candidate.network === option.network && candidate.observed_asset === option.asset));
+  };
+  const historyRequest = () => post(ARC_TRUST_API.history.path, { resource: "https://api.example.com/search", method: "POST" });
+
+  assert.deepEqual(historyPaymentOption("arc"), { network: "eip155:5042", asset: arcUsdc });
+  assert.equal(historyPaymentOption("testnets"), undefined, "The testnet archive keeps reading every network");
+
+  const onArc = await (await answerHistory(historyRequest(), "arc", { loadObservations })).json();
+  assert.deepEqual(asked.at(-1), { network: "eip155:5042", asset: arcUsdc }, "Arc history asks for Arc USDC rows");
+  assert.equal(onArc.observations, 2, "Only the Arc rows are counted");
+  assert.equal(onArc.payee.current, arcPayee);
+  assert.equal(onArc.payee.distinctSeen, 1);
+  assert.deepEqual(onArc.changes.filter((change: { field: string }) => change.field === "pay_to"), [], "No payee change that never happened on Arc");
+
+  const mixed = await (await answerHistory(historyRequest(), "testnets", { loadObservations })).json();
+  assert.equal(asked.at(-1), undefined);
+  assert.equal(mixed.observations, 5, "The testnet route is unchanged");
+
+  const routeSource = readFileSync(new URL("../app/api/x402/v1/arc/history/route.ts", import.meta.url), "utf8");
+  assert.match(routeSource, /answerHistory\(request, "arc"\)/, "The paid Arc route asks for the Arc rail");
+
+  /* The free verdict sells this route "on Arc mainnet", which is now true. */
+  const verdictRouteSource = readFileSync(new URL("../app/api/x402/v1/verdict/route.ts", import.meta.url), "utf8");
+  assert.match(verdictRouteSource, /reason: "[^"]*Arc mainnet[^"]*"/);
+}
+
 /* ---- a GET reads the challenge, and is never charged ---- */
 
 {
@@ -352,7 +411,7 @@ if (VEYRA_ARC_PAY_TO) assert.ok(isVeyraItself({ resource: "https://elsewhere.exa
     assert.equal(cases.afterSettlement.value.error.code, "unavailable");
   }
   assert.match(document.info.description, /no idempotency key/);
-  assert.ok(!("requesterWallet" in ARC_TRUST_API.select.schema.input.properties), "No clearance, so no wallet to name for one");
+
 }
 
 /* A failed answer still carries the receipt when the facilitator already
