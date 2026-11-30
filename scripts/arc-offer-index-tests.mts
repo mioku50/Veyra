@@ -309,6 +309,8 @@ test("summarizeArcOfferIndex counts listings, unique hosts, 7d checks and valid 
     arcChallengeChecks7d: 0,
     arcChallengeRate7d: null,
     asOf: now.toISOString(),
+    checkedEndpoints7d: 0,
+    checkedHosts7d: 0,
   });
 
   const populated = summarizeArcOfferIndex(
@@ -322,4 +324,25 @@ test("summarizeArcOfferIndex counts listings, unique hosts, 7d checks and valid 
   assert.equal(populated.arcChallengeChecks7d, 3);
   assert.equal(populated.arcChallengeRate7d, 0.75);
   assert.equal(populated.asOf, now.toISOString());
+
+  /* The rate's sample, stated: four checks can cover fewer listings. */
+  const k = (c: string) => c.repeat(64);
+  const sampled = summarizeArcOfferIndex(
+    [
+      { hostname: "a.example", resource_key: k("a") },
+      { hostname: "a.example", resource_key: k("b") },
+      { hostname: "b.example", resource_key: k("c") },
+      { hostname: "c.example", resource_key: k("d") },
+    ],
+    [
+      { arc_challenge: true, resource_key: k("a") },
+      { arc_challenge: true, resource_key: k("a") },
+      { arc_challenge: false, resource_key: k("c") },
+      { arc_challenge: true, resource_key: k("e") }, // a listing that left the window
+    ],
+    now.toISOString(),
+  );
+  assert.equal(sampled.checks7d, 4);
+  assert.equal(sampled.checkedEndpoints7d, 2, "two of four listings were checked");
+  assert.equal(sampled.checkedHosts7d, 2);
 });

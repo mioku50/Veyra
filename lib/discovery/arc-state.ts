@@ -2,6 +2,7 @@
 import { BRAND } from "../brand.ts";
 import { getByoaClient } from "../byoa/service.ts";
 import { ARC_MAINNET_NETWORK } from "../wallet/arc.ts";
+import type { ArcOfferIndexSummary } from "./arc-offer-index.ts";
 import type { OfferSource } from "./offers.ts";
 
 export const ARC_STATE_LISTINGS_WINDOW_DAYS = 7;
@@ -34,6 +35,21 @@ export type ArcStateCheckRow = {
   live_payee: string | null;
   drift: string[];
   latency_ms?: number | null;
+  /** The catalogue payee the check compared with. Read for the payee-pair breakdown. */
+  listed_payee?: string | null;
+};
+
+/** One unordered pair of payees seen on either side of payto_changed checks. */
+export type ArcStatePayeeChangePair = {
+  /** Lowercase, sorted. */
+  payees: [string, string];
+  /** Checks whose catalogue and live payee were this pair. */
+  events: number;
+  endpoints: number;
+  /** Distinct hostnames of those endpoints, or null when hostnames were not read. */
+  hosts: number | null;
+  /** events / drift.paytoChangedCount. */
+  share: number | null;
 };
 
 export type ArcStatePriorSnapshotPayload = {
@@ -82,6 +98,11 @@ export type ArcStateLatencyStats = {
 
 export type ArcStateReport = {
   schemaVersion: 1;
+  /** live: recomputed from the tables on each cache refresh. snapshot: a stored month, frozen when it was written. */
+  kind: "live" | "snapshot";
+  /** When these figures were computed. */
+  computedAt: string;
+  /** The month the figures fall in. On a live report this is the current month, not a stored snapshot. */
   snapshotMonth: string;
   snapshotAt: string;
   windows: {
@@ -107,6 +128,10 @@ export type ArcStateReport = {
     anyRate: number | null;
     paytoChangedCount: number;
     paytoChangedRate: number | null;
+    /** Distinct endpoints with at least one payto_changed check in the window. */
+    paytoChangedEndpoints: number;
+    /** The top five payee pairs behind payto_changed, largest first. A host is not an operator: one pair can span many hosts. */
+    payeeChangePairs: ArcStatePayeeChangePair[];
     priceChangedCount: number;
     priceChangedRate: number | null;
     railChangedCount: number;
@@ -212,6 +237,8 @@ export function buildArcStateMethodology(): ArcStateReport["methodology"] {
       "Unpaid checks run on a leased queue capped at 72 endpoints per batch and 24 endpoints per host per batch, on a 72-hour recheck interval.",
       "Catalog drift measures divergence between catalogued payment terms and live HTTP 402 responses; it can reflect stale catalog metadata as well as endpoint changes.",
       "Per-check latency on arc_offer_checks was introduced in November 2026; when that window column has zero samples, median latency falls back transparently to Arc Mainnet probes in x402_endpoint_observations.",
+      "A host is not an operator: one operator can run many hosts and rotate payees across them, so payee drift is broken down by payee pair as well as counted per check.",
+      "Only aggregates are stored. Checks older than 30 days are deleted and listings are overwritten when they change, so these figures cannot be recomputed from the tables later.",
     ],
     sqlQueryPath: ARC_STATE_SQL_PATH,
     sqlQueryUrl: ARC_STATE_SQL_GITHUB_URL,
@@ -224,6 +251,8 @@ export function computeArcStateReport(input: {
   checks: ReadonlyArray<ArcStateCheckRow>;
   fallbackLatenciesMs?: ReadonlyArray<number>;
   priorSnapshot?: ArcStatePriorSnapshot | null;
+  /** Hostname per resource_key, for the payee-pair host counts. Omitted: hosts are not reported. */
+  hostnameByKey?: ReadonlyMap<string, string> | null;
 }): ArcStateReport {
   const snapshotIso = input.snapshotAt.toISOString();
   const snapshotMonth = snapshotIso.slice(0, 7) + "-01";
@@ -287,6 +316,8 @@ export function computeArcStateReport(input: {
   let paytoChangedCount = 0;
   let priceChangedCount = 0;
   let railChangedCount = 0;
+  const paytoChangedKeys = new Set<string>();
+  const pairs = new Map<string, { payees: [string, string]; events: number; keys: Set<string> }>();
 
   for (const check of input.checks) {
     const group = checksByKey.get(check.resource_key) ?? [];
@@ -299,7 +330,20 @@ export function computeArcStateReport(input: {
 
     const drift = Array.isArray(check.drift) ? check.drift : [];
     if (drift.length > 0) anyCount += 1;
-    if (drift.includes("payto_changed")) paytoChangedCount += 1;
+    if (drift.includes("payto_changed")) {
+      paytoChangedCount += 1;
+      paytoChangedKeys.add(check.resource_key);
+      const listed = check.listed_payee?.toLowerCase() ?? null;
+      const live = check.live_payee?.toLowerCase() ?? null;
+      if (listed && live && listed !== live) {
+        const payees = [listed, live].sort() as [string, string];
+        const id = payees.join("|");
+        const pair = pairs.get(id) ?? { payees, events: 0, keys: new Set<string>() };
+        pair.events += 1;
+        pair.keys.add(check.resource_key);
+        pairs.set(id, pair);
+      }
+    }
     if (drift.includes("price_changed")) priceChangedCount += 1;
     if (drift.includes("rail_changed")) railChangedCount += 1;
 
@@ -352,6 +396,30 @@ export function computeArcStateReport(input: {
   const arcChallengeRate = roundRate(arcChallengeCount, checkCount);
   const anyRate = roundRate(anyCount, checkCount);
   const paytoChangedRate = roundRate(paytoChangedCount, checkCount);
+  const hostnameByKey = input.hostnameByKey ?? null;
+  const payeeChangePairs: ArcStatePayeeChangePair[] = [...pairs.values()]
+    .sort((left, right) => right.events - left.events
+      || right.keys.size - left.keys.size
+      || left.payees.join("|").localeCompare(right.payees.join("|")))
+    .slice(0, 5)
+    .map((pair) => {
+      let hosts: number | null = null;
+      if (hostnameByKey) {
+        const names = new Set<string>();
+        for (const key of pair.keys) {
+          const hostname = hostnameByKey.get(key);
+          if (hostname) names.add(hostname);
+        }
+        hosts = names.size;
+      }
+      return {
+        payees: pair.payees,
+        events: pair.events,
+        endpoints: pair.keys.size,
+        hosts,
+        share: roundRate(pair.events, paytoChangedCount),
+      };
+    });
   const priceChangedRate = roundRate(priceChangedCount, checkCount);
   const railChangedRate = roundRate(railChangedCount, checkCount);
 
@@ -406,6 +474,8 @@ export function computeArcStateReport(input: {
 
   return {
     schemaVersion: 1,
+    kind: "live",
+    computedAt: snapshotIso,
     snapshotMonth,
     snapshotAt: snapshotIso,
     windows: {
@@ -431,6 +501,8 @@ export function computeArcStateReport(input: {
       anyRate,
       paytoChangedCount,
       paytoChangedRate,
+      paytoChangedEndpoints: paytoChangedKeys.size,
+      payeeChangePairs,
       priceChangedCount,
       priceChangedRate,
       railChangedCount,
@@ -530,6 +602,41 @@ function isMissingColumnError(error: { code?: string; message?: string } | null,
     || Boolean(error.message?.includes(column));
 }
 
+/**
+ * Hostnames of the endpoints behind payto_changed checks, for the payee-pair
+ * host counts. Best effort: on any failure the pairs report hosts as null
+ * rather than the report failing.
+ */
+async function readHostnamesForPayeeDrift(
+  db: ReturnType<typeof getByoaClient>,
+  checks: ReadonlyArray<ArcStateCheckRow>,
+): Promise<Map<string, string> | null> {
+  const keys = [...new Set(checks
+    .filter((check) => Array.isArray(check.drift) && check.drift.includes("payto_changed"))
+    .map((check) => check.resource_key)
+    .filter((key) => /^[0-9a-f]{64}$/.test(key)))];
+  const hostnames = new Map<string, string>();
+  if (keys.length === 0) return hostnames;
+  try {
+    for (let start = 0; start < keys.length; start += 100) {
+      const chunk = keys.slice(start, start + 100);
+      const { data, error } = await db.from(INDEX)
+        .select("resource_key, hostname")
+        .in("resource_key", chunk)
+        .abortSignal(AbortSignal.timeout(4_000));
+      if (error || !Array.isArray(data)) return null;
+      for (const row of data as Array<{ resource_key?: unknown; hostname?: unknown }>) {
+        if (typeof row.resource_key === "string" && typeof row.hostname === "string" && chunk.includes(row.resource_key)) {
+          hostnames.set(row.resource_key, row.hostname);
+        }
+      }
+    }
+    return hostnames;
+  } catch {
+    return null;
+  }
+}
+
 export async function readLiveArcStateReport(now = new Date()): Promise<ArcStateReport | null> {
   try {
     const db = getByoaClient();
@@ -551,7 +658,7 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
 
     let checksResult = await readWindowRows<ArcStateCheckRow>((start, end) =>
       db.from(CHECKS)
-        .select("resource_key, checked_at, http_status, arc_challenge, live_amount, live_payee, drift, latency_ms")
+        .select("resource_key, checked_at, http_status, arc_challenge, live_amount, live_payee, listed_payee, drift, latency_ms")
         .gte("checked_at", checksCutoff)
         .lte("checked_at", snapshotIso)
         .order("checked_at", { ascending: true })
@@ -562,7 +669,7 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
     if (isMissingColumnError(checksResult.error, "latency_ms")) {
       checksResult = await readWindowRows<ArcStateCheckRow>((start, end) =>
         db.from(CHECKS)
-          .select("resource_key, checked_at, http_status, arc_challenge, live_amount, live_payee, drift")
+          .select("resource_key, checked_at, http_status, arc_challenge, live_amount, live_payee, listed_payee, drift")
           .gte("checked_at", checksCutoff)
           .lte("checked_at", snapshotIso)
           .order("checked_at", { ascending: true })
@@ -608,12 +715,15 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
       priorSnapshot = priorResult.data[0] as ArcStatePriorSnapshot;
     }
 
+    const hostnameByKey = await readHostnamesForPayeeDrift(db, checksResult.rows);
+
     return computeArcStateReport({
       snapshotAt: now,
       listings: listingsResult.rows,
       checks: checksResult.rows,
       fallbackLatenciesMs,
       priorSnapshot,
+      hostnameByKey,
     });
   } catch {
     return null;
@@ -629,7 +739,7 @@ export async function saveMonthlyArcStateSnapshot(report: ArcStateReport) {
     listings: report.overview.listings,
     distinct_hosts: report.overview.distinctHosts,
     checks_in_window: report.overview.checksInWindow,
-    payload: report,
+    payload: { ...report, kind: "snapshot" },
   }, { onConflict: "snapshot_month" }).abortSignal(AbortSignal.timeout(5_000));
   if (error) {
     throw new Error(`arc_state_snapshot_write_failed:${error.code ?? error.message}`);
@@ -642,3 +752,70 @@ export async function saveMonthlyArcStateSnapshot(report: ArcStateReport) {
     checksInWindow: report.overview.checksInWindow,
   };
 }
+
+/** A stored month, as YYYY-MM. */
+export const ARC_STATE_MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
+
+/**
+ * A stored monthly snapshot, labelled as one. Snapshots written before the
+ * label existed carry neither kind nor computedAt; they are filled from the
+ * row, so a reader can always tell a stored month from the live figures.
+ * Returns null when the month has no snapshot, and throws when the store
+ * cannot be read.
+ */
+export async function readArcStateSnapshot(month: string): Promise<ArcStateReport | null> {
+  if (!ARC_STATE_MONTH_PATTERN.test(month)) return null;
+  const { data, error } = await getByoaClient().from(SNAPSHOTS)
+    .select("snapshot_month, snapshot_at, payload")
+    .eq("snapshot_month", `${month}-01`)
+    .limit(1)
+    .abortSignal(AbortSignal.timeout(3_000));
+  if (error) throw new Error(`arc_state_snapshot_read_failed:${error.code ?? error.message}`);
+  const row = Array.isArray(data) ? data[0] as { snapshot_month: string; snapshot_at: string; payload: Partial<ArcStateReport> } | undefined : undefined;
+  if (!row || !row.payload || typeof row.payload !== "object") return null;
+  return labelStoredSnapshot(row);
+}
+
+/** Exported for tests: what a stored row is served as. */
+export function labelStoredSnapshot(row: { snapshot_month: string; snapshot_at: string; payload: Partial<ArcStateReport> }): ArcStateReport {
+  const snapshotAt = row.payload.snapshotAt ?? new Date(row.snapshot_at).toISOString();
+  return {
+    ...row.payload,
+    kind: "snapshot",
+    computedAt: row.payload.computedAt ?? snapshotAt,
+    snapshotMonth: row.payload.snapshotMonth ?? row.snapshot_month,
+    snapshotAt,
+  } as ArcStateReport;
+}
+
+/** The 7-day index figures served beside the report, with their window. */
+export type ArcStateIndex7d = {
+  windowDays: 7;
+  asOf: string;
+  listings: number;
+  hosts: number;
+  checks: number;
+  arcChallengeChecks: number;
+  arcChallengeRate: number | null;
+  checkedEndpoints: number;
+  checkedHosts: number;
+};
+
+/** What /state and /state.json both serve: one object, from one cache entry. */
+export type ArcStatePayload = ArcStateReport & { index7d: ArcStateIndex7d | null };
+
+export function index7dFromSummary(summary: ArcOfferIndexSummary | null): ArcStateIndex7d | null {
+  if (!summary) return null;
+  return {
+    windowDays: 7,
+    asOf: summary.asOf,
+    listings: summary.listings,
+    hosts: summary.hosts,
+    checks: summary.checks7d,
+    arcChallengeChecks: summary.arcChallengeChecks7d,
+    arcChallengeRate: summary.arcChallengeRate7d,
+    checkedEndpoints: summary.checkedEndpoints7d,
+    checkedHosts: summary.checkedHosts7d,
+  };
+}
+

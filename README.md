@@ -216,19 +216,27 @@ produce the same decision, and it can be audited later.
 
 Discoverable and payable by the machinery it verifies, at
 [`/.well-known/x402`](https://agent-commerce-six.vercel.app/.well-known/x402). The
-verdict is free, with its evidence; the signed clearance costs, because a contract
-can consume an attestation and cannot consume an opinion. Reporting what happened
-after a purchase earns a credit toward the next one.
+public catalogue lists Arc mainnet only:
+- `verdict`, free: Veyra reads an endpoint's live HTTP 402 once, without paying,
+  and answers with a preflight;
+- `arc/history`, what Veyra has observed of an endpoint's Arc mainnet USDC offer,
+  at 0.005 USDC;
+- `arc/select`, a ranked choice of sellers for a task, at 0.02 USDC.
 
-On Arc mainnet Veyra sells two answers of its own:
-- `history`, what it has observed of an endpoint, at 0.005 USDC;
-- `select`, a ranked choice of sellers for a task, at 0.02 USDC.
-
-Both are paid only on Arc, through Circle Gateway, to Veyra's own Circle wallet.
-Credits do not pay there, and no clearance is signed there, because the Trust
-Gate is on Arc Testnet. See the
+The two paid answers are paid only on Arc, through Circle Gateway, to Veyra's own
+Circle wallet. They take no credits and sign no clearance. See the
 [OpenAPI document](https://agent-commerce-six.vercel.app/openapi/veyra-arc-trust-api.json)
 and the [ERC-8004 registration](https://agent-commerce-six.vercel.app/.well-known/agent-registration.json).
+
+**What a verdict means.** Act on `preflight.result`. pass means no concrete reason
+not to pay was found. It is not an endorsement of the seller and does not test
+delivery after payment. Veyra never pays and never holds funds; payment happens in
+your own x402 client under your own rules. `preflight.checks` lists every evaluated
+condition, one entry each in a fixed order, as `clear`, `tripped` or `not_reported`
+(with a reason); `not_reported` is never a pass, and payee comparisons are made only
+when a catalogue or saved-check record exists. `preflight.offer` is the exact Arc
+accept that was evaluated: pay only that one. A refusal that is a fact about the
+seller (422, 502) carries the same preflight, always `block`.
 
 ## Arc integration
 
@@ -273,8 +281,9 @@ curl -sS -X POST "https://agent-commerce-six.vercel.app/api/x402/v1/verdict" \
 
 The example checks the published Arc mainnet quote for Veyra's history API. It
 does not pay. The response reports the method checked and the live amount in
-USDC. Omit `method` to let Veyra discover it. Check `decision` and
-`postCallVerificationRequired` before acting on a verdict.
+USDC. Omit `method` to let Veyra discover it. Act on `preflight.result`: `pass`
+is not an endorsement of the seller, only that no concrete reason not to pay was
+found; `block` lists the tripped conditions in `preflight.blocking`.
 
 ### TypeScript SDK
 

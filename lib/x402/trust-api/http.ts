@@ -10,6 +10,7 @@ const PUBLIC_MESSAGES: Record<string, string> = {
   resource_required: "A `resource` URL is required.",
   resource_not_a_url: "`resource` must be an absolute URL.",
   resource_scheme_unsupported: "`resource` must be an http or https URL.",
+  resource_credentials_unsupported: "`resource` must not contain a username or password.",
   method_unsupported: "`method` must be GET or POST.",
   budget_invalid: "`budgetUsdc` is outside the supported range.",
   no_payable_challenge: "The endpoint published no payment option Veyra can evaluate.",
@@ -22,9 +23,18 @@ const PUBLIC_MESSAGES: Record<string, string> = {
 
 export function trustApiError(error: unknown) {
   if (error instanceof TrustApiError) {
-    return NextResponse.json({
+    const body: Record<string, unknown> = {
       error: { code: error.code, message: PUBLIC_MESSAGES[error.code] ?? error.detail ?? "Request rejected." },
-    }, { status: error.status, headers: { "Cache-Control": "no-store" } });
+    };
+    /* A refusal that is a fact about the seller carries the same preflight a
+       verdict does, so a client that reads only preflight still sees block.
+       Input errors and Veyra being unavailable carry none. */
+    if (error.preflight) {
+      body.resource = error.resource ?? null;
+      body.method = error.method ?? null;
+      body.preflight = error.preflight;
+    }
+    return NextResponse.json(body, { status: error.status, headers: { "Cache-Control": "no-store" } });
   }
   console.error("trust_api_request_failed", {
     errorName: error instanceof Error ? error.name : "unknown_error",

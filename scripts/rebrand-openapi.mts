@@ -38,6 +38,49 @@ spec.servers = [
   },
 ];
 
+/* Who may call what. The selection routes take a Machine API credential or the
+   owner's session; the execution routes take the owner's session, as a cookie
+   or a bearer token, or a wallet-signed request. An operation that answers 401
+   must say so here, and must not be presented as anonymous. */
+spec.components ??= {};
+spec.components.securitySchemes = {
+  ...(spec.components.securitySchemes ?? {}),
+  ownerSession: {
+    type: "apiKey",
+    in: "cookie",
+    name: "byoa_owner_session",
+    description: "The owner-wallet session Veyra sets after a wallet sign-in on the site.",
+  },
+  ownerSessionBearer: {
+    type: "http",
+    scheme: "bearer",
+    bearerFormat: "Veyra owner session",
+    description: "The same owner-wallet session token, sent as a bearer token.",
+  },
+  walletSignature: {
+    type: "apiKey",
+    in: "header",
+    name: "X-Wallet-Signature",
+    description:
+      "A wallet-signed request: X-Wallet-Address, X-Wallet-Signature, X-Wallet-Timestamp (within 60 seconds) and X-Wallet-Nonce. The signature covers the method, path with query, body, audience, nonce and timestamp.",
+  },
+};
+
+/** Credentials the counterparty-selection routes accept. */
+const SELECTION_SECURITY = [{ bearerAuth: [] }, { ownerSession: [] }];
+/** Credentials the execution routes accept. */
+const EXECUTION_SECURITY = [{ ownerSession: [] }, { ownerSessionBearer: [] }, { walletSignature: [] }];
+
+/* The account-free alternative, named on every 401 so that a buyer who reached
+   a credentialed route is not left thinking it is the way to buy. */
+const PUBLIC_SELECT_PATH = "/api/x402/v1/arc/select";
+const unauthorized = (what: string) => ({
+  description:
+    `No valid credential. ${what} For an account-free, pay-per-call counterparty selection, use POST ${PUBLIC_SELECT_PATH} (paid in USDC on Arc mainnet; it selects and never pays or executes).`,
+});
+const SELECTION_401 = unauthorized("This route needs a Machine API credential or a verified owner-wallet session.");
+const EXECUTION_401 = unauthorized("This route needs an owner-wallet session or a wallet-signed request.");
+
 // Add Status endpoint
 spec.paths["/api/status"] = {
   get: {
@@ -162,7 +205,7 @@ spec.paths["/api/trust/v1/counterparties/discover"] = {
     summary: "Discover Eligible Counterparties",
     description: "Queries active and registered counterparties on Arc Testnet matching service capabilities or tags.",
     operationId: "discoverCounterparties",
-    security: [],
+    security: SELECTION_SECURITY,
     parameters: [
       {
         name: "capability",
@@ -180,6 +223,7 @@ spec.paths["/api/trust/v1/counterparties/discover"] = {
       },
     ],
     responses: {
+      "401": SELECTION_401,
       "200": {
         description: "List of matching counterparties",
         content: {
@@ -215,7 +259,7 @@ spec.paths["/api/trust/v1/counterparties/select"] = {
     summary: "Select Optimal Counterparty",
     description: "Evaluates and ranks candidate counterparties using multi-criteria optimization across reputation, execution reliability, latency, and budget constraints.",
     operationId: "selectCounterparty",
-    security: [],
+    security: SELECTION_SECURITY,
     requestBody: {
       required: true,
       content: {
@@ -244,6 +288,7 @@ spec.paths["/api/trust/v1/counterparties/select"] = {
       },
     },
     responses: {
+      "401": SELECTION_401,
       "200": {
         description: "Selection ranking and recommendation",
         content: {
@@ -272,7 +317,7 @@ spec.paths["/api/trust/v1/selections/{selectionId}"] = {
     summary: "Retrieve Selection Result",
     description: "Retrieves a previously computed counterparty selection by ID, including ranking details and proof hashes.",
     operationId: "getSelectionResult",
-    security: [],
+    security: SELECTION_SECURITY,
     parameters: [
       {
         name: "selectionId",
@@ -282,6 +327,7 @@ spec.paths["/api/trust/v1/selections/{selectionId}"] = {
       },
     ],
     responses: {
+      "401": SELECTION_401,
       "200": {
         description: "Saved selection result",
       },
@@ -298,7 +344,7 @@ spec.paths["/api/trust/v1/selections/{selectionId}/clearance"] = {
     summary: "Get Signed Trust Clearance for Selection",
     description: "Generates an EIP-712 signed clearance ticket for the chosen candidate in a selection result, allowing onchain execution.",
     operationId: "getSelectionClearance",
-    security: [],
+    security: SELECTION_SECURITY,
     parameters: [
       {
         name: "selectionId",
@@ -308,6 +354,7 @@ spec.paths["/api/trust/v1/selections/{selectionId}/clearance"] = {
       },
     ],
     responses: {
+      "401": SELECTION_401,
       "200": {
         description: "Signed clearance ticket",
       },
@@ -332,11 +379,12 @@ spec.paths["/api/execution/v1/mandates"] = {
     summary: "List Execution Mandates by Owner",
     description: "Returns active and historical execution mandates for a given owner wallet.",
     operationId: "listExecutionMandates",
-    security: [],
+    security: EXECUTION_SECURITY,
     parameters: [
       { name: "ownerWallet", in: "query", required: true, schema: { type: "string" } },
     ],
     responses: {
+      "401": EXECUTION_401,
       "200": { description: "List of mandates" },
     },
   },
@@ -363,8 +411,9 @@ spec.paths["/api/execution/v1/prepare"] = {
     summary: "Prepare Execution Intent",
     description: "Preflights selection and policy checks, issues clearance, and prepares rail payload without committing funds.",
     operationId: "prepareExecution",
-    security: [],
+    security: EXECUTION_SECURITY,
     responses: {
+      "401": EXECUTION_401,
       "200": { description: "Prepared execution payload" },
       "422": { description: "Preflight revalidation failed" },
     },
@@ -376,11 +425,12 @@ spec.paths["/api/execution/v1/{executionId}/execute"] = {
     summary: "Execute Prepared Intent",
     description: "Executes a prepared intent across ERC-8183 or x402, ingests reputation evidence, and updates state.",
     operationId: "executePreparedIntent",
-    security: [],
+    security: EXECUTION_SECURITY,
     parameters: [
       { name: "executionId", in: "path", required: true, schema: { type: "string" } },
     ],
     responses: {
+      "401": EXECUTION_401,
       "200": { description: "Execution result" },
       "422": { description: "Budget or preflight rejected" },
     },
@@ -392,13 +442,33 @@ spec.paths["/api/execution/v1/autopilot"] = {
     summary: "Run Autonomous Autopilot Execution",
     description: "Discovers counterparty, selects winner, preflights, and executes under an active mandate.",
     operationId: "runAutopilotExecution",
-    security: [],
+    security: EXECUTION_SECURITY,
     responses: {
+      "401": EXECUTION_401,
       "200": { description: "Execution result" },
       "503": { description: "Autopilot disabled" },
     },
   },
 };
+
+/* A pure computation over the request body: it reads no account and answers
+   no 401, so it is not presented as needing the global credential. */
+if (spec.paths["/api/erc8183/v1/deliverables/prepare"]?.post) {
+  spec.paths["/api/erc8183/v1/deliverables/prepare"].post.security = [];
+}
+
+/* Every operation that needs a credential, declared or inherited from the
+   document's global security, answers 401 without one, and says so. */
+for (const item of Object.values(spec.paths) as Array<Record<string, any>>) {
+  if ("$ref" in item) continue;
+  for (const operation of Object.values(item)) {
+    if (!operation || typeof operation !== "object" || !operation.responses) continue;
+    const security = operation.security ?? spec.security ?? [];
+    if (security.length > 0 && !operation.responses["401"]) {
+      operation.responses["401"] = { $ref: "#/components/responses/Unauthorized" };
+    }
+  }
+}
 
 // These Path Items are defined in the canonical Arc Trust API document.
 for (const path of Object.keys(arcTrustApiOpenApi().paths)) {

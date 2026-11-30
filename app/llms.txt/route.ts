@@ -2,6 +2,7 @@
 import { BRAND } from "@/lib/brand";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
 import { ARC_OPENAPI_PATH, ARC_TRUST_API } from "@/lib/x402/trust-api/arc-mainnet";
+import { PREFLIGHT_PASS_DISCLAIMER } from "@/lib/x402/trust-api/preflight";
 
 export function GET() {
   const origin = VEYRA_ORIGIN;
@@ -13,13 +14,22 @@ export function GET() {
     "## Trust API and MCP",
     "",
     `- [Trust API OpenAPI](${origin}${ARC_OPENAPI_PATH}): request and response schemas.`,
-    `- [Free verdict](${origin}/api/x402/v1/verdict): POST a resource URL to inspect its live HTTP 402.`,
-    `- [Endpoint history](${origin}${ARC_TRUST_API.history.path}): paid x402 history on Arc Mainnet.`,
+    `- [Free verdict](${origin}/api/x402/v1/verdict): POST a resource URL to inspect its live HTTP 402. Act on \`preflight.result\`.`,
+    `- [Endpoint history](${origin}${ARC_TRUST_API.history.path}): paid x402 history of an endpoint's Arc Mainnet USDC offer, ${ARC_TRUST_API.history.priceUsdc} USDC.`,
+    `- [Counterparty selection](${origin}${ARC_TRUST_API.select.path}): paid ranked choice of sellers on Arc Mainnet, ${ARC_TRUST_API.select.priceUsdc} USDC.`,
+    `- [API & MCP](${origin}/developers): how to call the verdict, the MCP server and the npm guard.`,
     `- [MCP](${origin}/api/mcp): Streamable HTTP for verdict, history summary and resource discovery.`,
     `- [Arc endpoints](${origin}/check): public catalogue and unpaid check results.`,
     `- [State of Arc x402](${origin}/state): observed Arc Mainnet x402 market metrics and methodology.`,
     `- [State of Arc x402 JSON](${origin}/state.json): machine-readable snapshot of observed Arc x402 metrics.`,
     `- [Agent manifest](${origin}/.well-known/veyra-agent.json): ${BRAND.name}'s public identity and capabilities.`,
+    "",
+    "## What a verdict means",
+    "",
+    `- ${PREFLIGHT_PASS_DISCLAIMER}`,
+    "- `preflight.checks` lists every evaluated condition, one entry each in a fixed order, as clear, tripped or not_reported with a reason. not_reported is never a pass. Payee comparisons are made only when a catalogue or saved-check record exists.",
+    "- `preflight.offer` is the exact Arc Mainnet USDC accept that was evaluated. Pay only that accept.",
+    "- A refusal that is a fact about the seller (HTTP 422 or 502) carries the same `preflight`, always block. HTTP 400, 429 and 503 carry none and are never a pass.",
     "",
   ].join("\n"), {
     headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" },

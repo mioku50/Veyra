@@ -1,12 +1,14 @@
 -- Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0
--- Reproducible query for every metric published on /state and /state.json.
+-- The query behind the live metrics published on /state and /state.json.
 -- Observed by Veyra (single unpaid HTTP requests; post-payment delivery is not tested).
 --
--- Live calculation:
+-- Live calculation, matching kind:"live" in /state.json at about the same moment:
 --   psql "$DATABASE_URL" -f docs/state-of-arc-x402.sql
 --
--- Exact historical reproduction for a saved snapshot timestamp:
---   psql "$DATABASE_URL" -c "SET veyra.snapshot_at = '2026-11-24T12:00:00.000Z';" -f docs/state-of-arc-x402.sql
+-- It cannot reproduce a stored monthly snapshot (kind:"snapshot",
+-- /state.json?month=YYYY-MM). Only aggregates are stored: checks older than
+-- 30 days are deleted and listings are overwritten when they change, so
+-- setting veyra.snapshot_at to a past time reads today's rows, not that day's.
 
 WITH
 params AS (

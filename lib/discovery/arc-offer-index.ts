@@ -317,16 +317,32 @@ export type ArcOfferIndexSummary = {
   arcChallengeChecks7d: number;
   arcChallengeRate7d: number | null;
   asOf: string;
+  /** Listings in the window with at least one check in the window: the sample behind the rate. */
+  checkedEndpoints7d: number;
+  /** Distinct hostnames among those checked listings. */
+  checkedHosts7d: number;
 };
 
 export function summarizeArcOfferIndex(
-  listings: ReadonlyArray<{ hostname: string }>,
-  checks: ReadonlyArray<{ arc_challenge: boolean }>,
+  listings: ReadonlyArray<{ hostname: string; resource_key?: string }>,
+  checks: ReadonlyArray<{ arc_challenge: boolean; resource_key?: string }>,
   asOf: string,
 ): ArcOfferIndexSummary {
   const hosts = new Set<string>();
   for (const listing of listings) {
     if (listing.hostname) hosts.add(listing.hostname);
+  }
+  const checkedKeys = new Set<string>();
+  for (const check of checks) {
+    if (check.resource_key) checkedKeys.add(check.resource_key);
+  }
+  let checkedEndpoints7d = 0;
+  const checkedHosts = new Set<string>();
+  for (const listing of listings) {
+    if (listing.resource_key && checkedKeys.has(listing.resource_key)) {
+      checkedEndpoints7d += 1;
+      if (listing.hostname) checkedHosts.add(listing.hostname);
+    }
   }
   const checks7d = checks.length;
   const arcChallengeChecks7d = checks.filter((check) => check.arc_challenge === true).length;
@@ -337,6 +353,8 @@ export function summarizeArcOfferIndex(
     arcChallengeChecks7d,
     arcChallengeRate7d: checks7d > 0 ? arcChallengeChecks7d / checks7d : null,
     asOf,
+    checkedEndpoints7d,
+    checkedHosts7d: checkedHosts.size,
   };
 }
 
@@ -358,15 +376,15 @@ export async function readArcOfferIndexSummary(now = new Date()): Promise<ArcOff
     const db = getByoaClient();
     const cutoff = new Date(now.getTime() - INDEX_WINDOW_MS).toISOString();
     const [listings, checks] = await Promise.all([
-      readWindowRows<{ hostname: string }>((start, end) =>
-        db.from(INDEX).select("hostname")
+      readWindowRows<{ hostname: string; resource_key: string }>((start, end) =>
+        db.from(INDEX).select("hostname, resource_key")
           .gte("listed_at", cutoff)
           .order("resource_key", { ascending: true })
           .range(start, end)
           .abortSignal(AbortSignal.timeout(4_000)),
       ),
-      readWindowRows<{ arc_challenge: boolean }>((start, end) =>
-        db.from(CHECKS).select("arc_challenge")
+      readWindowRows<{ arc_challenge: boolean; resource_key: string }>((start, end) =>
+        db.from(CHECKS).select("arc_challenge, resource_key")
           .gte("checked_at", cutoff)
           .order("checked_at", { ascending: false })
           .order("resource_key", { ascending: true })

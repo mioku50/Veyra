@@ -4,12 +4,21 @@ import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server.js";
 import { ARC_OPENAPI_PATH, ARC_TRUST_API, VEYRA_ARC_PAY_TO } from "../lib/x402/trust-api/arc-mainnet.ts";
 import { arcTrustApiOpenApi } from "../lib/x402/trust-api/arc-openapi.ts";
-import { checkHistoryRequest, checkSelectRequest } from "../lib/x402/trust-api/answers.ts";
-import { buildTrustApiCatalog, TRUST_API_CATALOG_UPDATED_AT } from "../lib/x402/trust-api/catalog.ts";
+import { answerHistory, checkHistoryRequest, checkSelectRequest, historyPaymentOption } from "../lib/x402/trust-api/answers.ts";
+import type { EndpointObservationRow } from "../lib/x402/trust-api/observations.ts";
+import {
+  buildTrustApiCatalog,
+  catalogContentForHash,
+  TRUST_API_CATALOG_CONTENT_SHA256,
+  TRUST_API_CATALOG_UPDATED_AT,
+} from "../lib/x402/trust-api/catalog.ts";
+import { createHash } from "node:crypto";
 import { trustApiError } from "../lib/x402/trust-api/http.ts";
 import { TrustApiError } from "../lib/x402/trust-api/resource.ts";
 import { requirementsFromKinds, withTrustApiChallenge, withTrustApiPayment, type SupportedKind } from "../lib/x402/trust-api/seller.ts";
 import { TRUST_API_PRICING } from "../lib/x402/trust-api/pricing.ts";
+import { PREFLIGHT_BLOCKING_CODES, PREFLIGHT_PASS_DISCLAIMER } from "../lib/x402/trust-api/preflight.ts";
+import { PREFLIGHT_MEANING_SENTENCE, VERDICT_PREFLIGHT_SCHEMA } from "../lib/x402/trust-api/preflight-schema.ts";
 import { VEYRA_ARC_AGENT_ID, VEYRA_ORIGIN, veyraRegistrationFile } from "../lib/erc8004/veyra-registration.ts";
 import { isVeyraItself } from "../lib/veyra-self.ts";
 import { challengeSchemas } from "../lib/providers/x402-probe.ts";
@@ -189,6 +198,64 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
   assert.equal((await challenge.json()).freeAlternative.earnCredit, "/api/x402/v1/outcomes");
 }
 
+/* ---- Arc history reads Arc mainnet USDC only ---- */
+
+{
+  /* The archive holds every network an endpoint offered. exa.ai's Base offer
+     pays 0x6d6E…, its Arc offer 0xB98e…: read together, an honest seller
+     looked like it had changed payee. */
+  const basePayee = "0x6d6e000000000000000000000000000000000001";
+  const arcPayee = "0xb98e000000000000000000000000000000000002";
+  const resourceKey = "f".repeat(64);
+  const row = (network: string, asset: string, payTo: string, probedAt: string): EndpointObservationRow => ({
+    observation_id: probedAt, resource_key: resourceKey, resource_url: "https://api.example.com/search", method: "POST",
+    network, candidate_id: null, observed_pay_to: payTo, observed_price_usdc: 0.01, observed_asset: asset,
+    reachable: true, responded_with_402: true, challenge_parseable: true, challenge_transport: "header",
+    http_status: 402, http_status_class: "4xx" as EndpointObservationRow["http_status_class"], latency_ms: 120,
+    integrity_score: 90, catalog_drift: [], critical_failure: null,
+    error_category: "none" as EndpointObservationRow["error_category"], probe_version: "test", probed_at: probedAt,
+  });
+  const arcUsdc = "0x3600000000000000000000000000000000000000";
+  const baseUsdc = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+  const stored: EndpointObservationRow[] = [
+    row("eip155:8453", baseUsdc, basePayee, "2026-11-20T10:00:00.000Z"),
+    row("eip155:5042", arcUsdc, arcPayee, "2026-11-21T10:00:00.000Z"),
+    row("eip155:8453", baseUsdc, basePayee, "2026-11-22T10:00:00.000Z"),
+    row("eip155:5042", arcUsdc, arcPayee, "2026-11-23T10:00:00.000Z"),
+    row("eip155:8453", baseUsdc, basePayee, "2026-11-24T10:00:00.000Z"),
+  ];
+  const asked: Array<{ network: string; asset: string } | undefined> = [];
+  /* Filters the way the query does, so the test holds the route to the filter
+     it asks for rather than to the rows a stub happens to return. */
+  const loadObservations = async (_key: string, _limit?: number, option?: { network: string; asset: string }) => {
+    asked.push(option);
+    return stored.filter((candidate) => !option
+      || (candidate.network === option.network && candidate.observed_asset === option.asset));
+  };
+  const historyRequest = () => post(ARC_TRUST_API.history.path, { resource: "https://api.example.com/search", method: "POST" });
+
+  assert.deepEqual(historyPaymentOption("arc"), { network: "eip155:5042", asset: arcUsdc });
+  assert.equal(historyPaymentOption("testnets"), undefined, "The testnet archive keeps reading every network");
+
+  const onArc = await (await answerHistory(historyRequest(), "arc", { loadObservations })).json();
+  assert.deepEqual(asked.at(-1), { network: "eip155:5042", asset: arcUsdc }, "Arc history asks for Arc USDC rows");
+  assert.equal(onArc.observations, 2, "Only the Arc rows are counted");
+  assert.equal(onArc.payee.current, arcPayee);
+  assert.equal(onArc.payee.distinctSeen, 1);
+  assert.deepEqual(onArc.changes.filter((change: { field: string }) => change.field === "pay_to"), [], "No payee change that never happened on Arc");
+
+  const mixed = await (await answerHistory(historyRequest(), "testnets", { loadObservations })).json();
+  assert.equal(asked.at(-1), undefined);
+  assert.equal(mixed.observations, 5, "The testnet route is unchanged");
+
+  const routeSource = readFileSync(new URL("../app/api/x402/v1/arc/history/route.ts", import.meta.url), "utf8");
+  assert.match(routeSource, /answerHistory\(request, "arc"\)/, "The paid Arc route asks for the Arc rail");
+
+  /* The free verdict sells this route "on Arc mainnet", which is now true. */
+  const verdictRouteSource = readFileSync(new URL("../app/api/x402/v1/verdict/route.ts", import.meta.url), "utf8");
+  assert.match(verdictRouteSource, /reason: "[^"]*Arc mainnet[^"]*"/);
+}
+
 /* ---- a GET reads the challenge, and is never charged ---- */
 
 {
@@ -300,6 +367,19 @@ for (const product of ["history", "select"] as const) {
     }
   }
 
+  /* lastUpdated is a promise about the content: recomputed here, so a price,
+     accept or schema change cannot ship under the old date. */
+  const canonical = (value: unknown): unknown => Array.isArray(value)
+    ? value.map(canonical)
+    : value && typeof value === "object"
+      ? Object.fromEntries(Object.keys(value as object).sort().map((key) => [key, canonical((value as Record<string, unknown>)[key])]))
+      : value;
+  const contentHash = createHash("sha256").update(JSON.stringify(canonical(catalogContentForHash(catalog)))).digest("hex");
+  assert.equal(contentHash, TRUST_API_CATALOG_CONTENT_SHA256,
+    `The catalogue content changed: update TRUST_API_CATALOG_UPDATED_AT and the hash together (new hash ${contentHash}).`);
+  assert.ok(Date.parse(TRUST_API_CATALOG_UPDATED_AT) <= Date.now(), "lastUpdated is not in the future");
+  assert.match(TRUST_API_CATALOG_UPDATED_AT, /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
+
   const verdictRouteSource = readFileSync(new URL("../app/api/x402/v1/verdict/route.ts", import.meta.url), "utf8");
   assert.ok(!verdictRouteSource.includes("/api/x402/v1/clearance"));
   assert.ok(!verdictRouteSource.includes("TRUST_API_PRICING.clearance"));
@@ -333,9 +413,13 @@ if (VEYRA_ARC_PAY_TO) assert.ok(isVeyraItself({ resource: "https://elsewhere.exa
 {
   const document = arcTrustApiOpenApi();
   assert.equal(document.openapi, "3.1.0");
-  assert.deepEqual(Object.keys(document.paths).sort(), Object.values(ARC_TRUST_API).map((entry) => entry.path).sort());
+  assert.deepEqual(
+    Object.keys(document.paths).sort(),
+    [TRUST_API_PRICING.verdict.path, ...Object.values(ARC_TRUST_API).map((entry) => entry.path)].sort(),
+    "The free verdict is documented beside the paid routes",
+  );
   for (const entry of Object.values(ARC_TRUST_API)) {
-    const { get, post: operation } = document.paths[entry.path];
+    const { get, post: operation } = (document.paths as Record<string, any>)[entry.path];
     assert.ok("PAYMENT-REQUIRED" in get.responses[402].headers);
     assert.equal(get.responses[405].headers.Allow.schema.const, "POST");
     assert.equal(operation.parameters[0].name, "PAYMENT-SIGNATURE");
@@ -352,7 +436,97 @@ if (VEYRA_ARC_PAY_TO) assert.ok(isVeyraItself({ resource: "https://elsewhere.exa
     assert.equal(cases.afterSettlement.value.error.code, "unavailable");
   }
   assert.match(document.info.description, /no idempotency key/);
+
+  /* The free verdict: documented, free, and saying what pass means. */
+  const verdictOperation = (document.paths as Record<string, any>)[TRUST_API_PRICING.verdict.path].post;
+  assert.ok(verdictOperation, "POST /api/x402/v1/verdict is documented");
+  assert.ok(!("x-payment-info" in verdictOperation), "The verdict is free: no payment terms");
+  assert.deepEqual(verdictOperation.security, []);
+  assert.equal(PREFLIGHT_MEANING_SENTENCE, PREFLIGHT_PASS_DISCLAIMER, "One sentence for what pass means, everywhere");
+  assert.ok(verdictOperation.description.includes(PREFLIGHT_MEANING_SENTENCE));
+  assert.ok(document.info.description.includes(PREFLIGHT_MEANING_SENTENCE));
+  assert.match(verdictOperation.description, /not an endorsement/);
+  const verdictPreflight = verdictOperation.responses[200].content["application/json"].schema.properties.preflight;
+  assert.deepEqual(verdictPreflight, document.components.schemas.VerdictPreflight);
+  assert.deepEqual(verdictPreflight.properties.checks.items, document.components.schemas.PreflightCheck);
+  assert.deepEqual([...document.components.schemas.PreflightCheck.properties.code.enum], [...PREFLIGHT_BLOCKING_CODES],
+    "The published code list is the engine's, in its order");
+  assert.match(verdictPreflight.description, /not an endorsement/);
+  for (const status of [422, 502]) {
+    const schema = verdictOperation.responses[status].content["application/json"].schema;
+    assert.deepEqual(schema, document.components.schemas.RefusalWithPreflight, `${status} carries a preflight`);
+    assert.ok(schema.required.includes("preflight"));
+  }
+  for (const status of [400, 429, 503]) {
+    const schema = verdictOperation.responses[status].content["application/json"].schema;
+    assert.ok(!("preflight" in schema.properties), `${status} is never a verdict`);
+  }
+  assert.match(verdictOperation.responses[503].description, /not a pass/);
+  /* Every published 200 property survives into the public verdict. */
+  assert.ok(TRUST_API_PRICING.verdict.schema.output.properties.preflight === VERDICT_PREFLIGHT_SCHEMA);
   assert.ok(!("requesterWallet" in ARC_TRUST_API.select.schema.input.properties), "No clearance, so no wallet to name for one");
+}
+
+/* ---- the public Agent API document: no credentialed route presented as anonymous ---- */
+
+{
+  const spec = JSON.parse(readFileSync(new URL("../public/openapi/veyra-agent-api-v1.json", import.meta.url), "utf8")) as {
+    security?: unknown[];
+    components: { securitySchemes: Record<string, unknown> };
+    paths: Record<string, Record<string, any>>;
+  };
+  const AUTHENTICATES = /\b(authenticateSelectionRequest|authenticateExecutionCaller|authenticateMachineRequest|requireOwnerSession)\(/;
+  const handlerSource = (source: string, method: string) => {
+    const start = source.search(new RegExp(`export (async )?function ${method}\\b|export const ${method}\\b`));
+    if (start < 0) return null;
+    const next = source.slice(start + 1).search(/\nexport /);
+    return next < 0 ? source.slice(start) : source.slice(start, start + 1 + next);
+  };
+  let checked = 0;
+  for (const [path, item] of Object.entries(spec.paths)) {
+    if ("$ref" in item) continue;
+    const file = new URL(`../app${path.replace(/\{([^}]+)\}/g, "[$1]")}/route.ts`, import.meta.url);
+    let source: string;
+    try {
+      source = readFileSync(file, "utf8");
+    } catch {
+      continue; // documented elsewhere than a route file of the same shape
+    }
+    for (const [method, operation] of Object.entries(item)) {
+      const handler = handlerSource(source, method.toUpperCase());
+      if (!handler) continue;
+      const security = operation.security ?? spec.security;
+      if (AUTHENTICATES.test(handler)) {
+        checked += 1;
+        assert.ok(Array.isArray(security) && security.length > 0,
+          `${method.toUpperCase()} ${path} authenticates its caller, so it must not declare security []`);
+        assert.ok(operation.responses?.["401"], `${method.toUpperCase()} ${path} answers 401, so it must document it`);
+        for (const requirement of security as Array<Record<string, unknown>>) {
+          for (const scheme of Object.keys(requirement)) {
+            assert.ok(scheme in spec.components.securitySchemes, `${path}: scheme ${scheme} is defined`);
+          }
+        }
+      }
+      if (/status:\s*401\b|,\s*401\s*\)/.test(handler)) {
+        assert.ok(operation.responses?.["401"], `${method.toUpperCase()} ${path} can answer 401, so it must document it`);
+      }
+    }
+  }
+  assert.ok(checked >= 8, `the credentialed selection and execution routes were found (${checked})`);
+  for (const [path, method] of [
+    ["/api/trust/v1/counterparties/select", "post"],
+    ["/api/trust/v1/selections/{selectionId}/clearance", "post"],
+    ["/api/execution/v1/prepare", "post"],
+    ["/api/execution/v1/{executionId}/execute", "post"],
+    ["/api/execution/v1/autopilot", "post"],
+  ] as const) {
+    const operation = spec.paths[path][method];
+    assert.notDeepEqual(operation.security, [], `${path} is not anonymous`);
+    assert.match(operation.responses["401"].description, /\/api\/x402\/v1\/arc\/select/, `${path} points at the account-free route`);
+  }
+  assert.deepEqual(spec.paths[TRUST_API_PRICING.verdict.path], {
+    $ref: `${ARC_OPENAPI_PATH}#/paths/${TRUST_API_PRICING.verdict.path.replaceAll("/", "~1")}`,
+  }, "The free verdict is referenced from the canonical Arc document");
 }
 
 /* A failed answer still carries the receipt when the facilitator already

@@ -1,132 +1,442 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createGuardedFetch, guardedFetch, VeyraBlockedError } from "../sdk/x402-guard/src/index.ts";
+import {
+  ARC_MAINNET_NETWORK,
+  ARC_MAINNET_USDC,
+  createGuardedFetch,
+  guardedFetch,
+  VeyraBlockedError,
+  type VeyraVerdictResponse,
+} from "../sdk/x402-guard/src/index.ts";
 
 const resource = "https://seller.example/v1/search";
 const verdictUrl = "https://veyra.example/api/x402/v1/verdict";
+const payee = "0x1F3a000000000000000000000000000000009C20"; // checksummed, as sellers publish
+const otherPayee = "0x9999000000000000000000000000000000000001";
+
+type Accept = Record<string, unknown>;
+
+function arcAccept(overrides: Accept = {}): Accept {
+  return {
+    scheme: "exact",
+    network: ARC_MAINNET_NETWORK,
+    asset: ARC_MAINNET_USDC,
+    payTo: payee,
+    amount: "100000",
+    maxTimeoutSeconds: 60,
+    extra: { name: "USDC", version: "2" },
+    ...overrides,
+  };
+}
+
+/** Eleven non-Arc accepts, the shape of a real multi-network seller. */
+function otherNetworkAccepts(): Accept[] {
+  const networks = [
+    "eip155:8453", "eip155:84532", "eip155:1", "eip155:137", "eip155:42161", "eip155:10",
+    "eip155:43114", "eip155:5042002", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", "eip155:56", "eip155:324",
+  ];
+  return networks.map((network, index) => ({
+    scheme: "exact",
+    network,
+    asset: `0x${String(index + 1).padStart(40, "a")}`,
+    payTo: `0x${String(index + 1).padStart(40, "b")}`,
+    amount: "100000",
+    maxTimeoutSeconds: 60,
+  }));
+}
+
+function v2Challenge(accepts: Accept[]): Record<string, unknown> {
+  return {
+    x402Version: 2,
+    error: "Payment required",
+    resource: { url: resource, description: "Search", mimeType: "application/json" },
+    accepts,
+    extensions: { bazaar: { info: { input: { type: "http" } } } },
+  };
+}
+
+function encode(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64");
+}
+
+function decode(value: string | null): Record<string, unknown> {
+  assert.ok(value, "PAYMENT-REQUIRED header present");
+  return JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+}
+
+function v2Response(accepts: Accept[]): Response {
+  return new Response("{}", {
+    status: 402,
+    headers: {
+      "PAYMENT-REQUIRED": encode(v2Challenge(accepts)),
+      "content-type": "application/json",
+      "x-seller-trace": "trace-1",
+    },
+  });
+}
+
+function passVerdict(offer: Record<string, unknown> | null | undefined = {}): VeyraVerdictResponse {
+  const preflight: Record<string, unknown> = {
+    result: "pass",
+    blocking: [],
+    notes: [{ code: "no_saved_check", detail: "No saved Veyra check of this endpoint has a live payee to compare with." }],
+    checks: [
+      { code: "endpoint_unreachable", status: "clear" },
+      { code: "payto_differs_from_last_check", status: "not_reported", reason: "no_saved_check" },
+    ],
+    summary: { total: 9, tripped: 0, clear: 8, notReported: 1 },
+    meaning: "pass means no concrete reason not to pay was found.",
+    evaluatedAt: "2026-11-30T17:13:30.000Z",
+  };
+  if (offer !== undefined) {
+    preflight.offer = offer === null ? null : {
+      scheme: "exact",
+      network: ARC_MAINNET_NETWORK,
+      asset: ARC_MAINNET_USDC,
+      payTo: payee.toLowerCase(),
+      amountAtomic: "100000",
+      maxTimeoutSeconds: 60,
+      ...offer,
+    };
+  }
+  return {
+    payTo: payee.toLowerCase(),
+    network: ARC_MAINNET_NETWORK,
+    priceUsdc: 0.1,
+    preflight: preflight as VeyraVerdictResponse["preflight"],
+  };
+}
+
+function stub(upstream: () => Response, verdict: (init?: RequestInit) => Response | Promise<Response>) {
+  const calls = { verdict: 0, upstream: 0 };
+  const fetchImpl = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url) === verdictUrl) {
+      calls.verdict += 1;
+      return verdict(init);
+    }
+    calls.upstream += 1;
+    return upstream();
+  }) as typeof fetch;
+  return { calls, fetchImpl };
+}
+
+async function rejectsBlocked(promise: Promise<unknown>, check: (error: VeyraBlockedError) => void) {
+  await assert.rejects(promise, (error: unknown) => {
+    assert(error instanceof VeyraBlockedError, `expected VeyraBlockedError, got ${String(error)}`);
+    check(error);
+    return true;
+  });
+}
 
 test("guardedFetch passes non-402 responses through without calling Veyra", async () => {
-  let verdictCalls = 0;
-  const res = await guardedFetch(
-    resource,
-    { method: "GET" },
-    {
-      budgetUsdc: 0.25,
-      verdictUrl,
-      fetchImpl: async (url) => {
-        if (String(url) === verdictUrl) verdictCalls += 1;
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      },
-    },
-  );
+  const { calls, fetchImpl } = stub(() => Response.json({ ok: true }), () => Response.json(passVerdict()));
+  const res = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
   assert.equal(res.status, 200);
-  assert.equal(verdictCalls, 0);
+  assert.equal(calls.verdict, 0);
 });
 
-test("guardedFetch returns untouched 402 when preflight passes and forwards no upstream auth/payment headers", async () => {
-  let capturedVerdictHeaders: Headers | undefined;
-  let capturedVerdictBody: Record<string, unknown> | undefined;
-  const original402 = new Response("payment required", {
-    status: 402,
-    headers: { "PAYMENT-REQUIRED": "abc123" },
-  });
-
+test("on pass, a 12-network 402 with Arc last comes back holding only the Arc accept", async () => {
+  let verdictHeaders: Headers | undefined;
+  let verdictBody: Record<string, unknown> | undefined;
+  let seen: VeyraVerdictResponse | undefined;
+  const accepts = [...otherNetworkAccepts(), arcAccept()];
+  assert.equal(accepts.length, 12);
   const guard = createGuardedFetch({
     budgetUsdc: 0.25,
     verdictUrl,
     verdictHeaders: { "Sec-GPC": "1" },
-    fetchImpl: async (url, init) => {
+    onVerdict: (verdict) => { seen = verdict; },
+    fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url) === verdictUrl) {
-        capturedVerdictHeaders = new Headers(init?.headers);
-        capturedVerdictBody = JSON.parse(String(init?.body));
-        return Response.json({ preflight: { result: "pass", blocking: [], notes: [] } });
+        verdictHeaders = new Headers(init?.headers);
+        verdictBody = JSON.parse(String(init?.body));
+        return Response.json(passVerdict());
       }
-      return original402;
-    },
+      return v2Response(accepts);
+    }) as typeof fetch,
   });
 
   const res = await guard(resource, {
     method: "POST",
     headers: { Authorization: "Bearer secret", "PAYMENT-SIGNATURE": "sig" },
   });
-  assert.equal(res, original402);
-  assert.equal(res.headers.get("PAYMENT-REQUIRED"), "abc123");
-  assert.deepEqual(capturedVerdictBody, { resource, method: "POST", budgetUsdc: 0.25 });
-  assert.equal(capturedVerdictHeaders?.get("authorization"), null);
-  assert.equal(capturedVerdictHeaders?.get("payment-signature"), null);
-  assert.equal(capturedVerdictHeaders?.get("sec-gpc"), "1");
+  assert.equal(res.status, 402);
+  const challenge = decode(res.headers.get("payment-required"));
+  assert.deepEqual(challenge.accepts, [arcAccept()]);
+  // Every non-accepts field of the challenge survives the rebuild.
+  const original = v2Challenge(accepts);
+  for (const key of ["x402Version", "error", "resource", "extensions"]) {
+    assert.deepEqual(challenge[key], original[key], key);
+  }
+  assert.equal(res.headers.get("x-seller-trace"), "trace-1");
+  assert.equal(await res.text(), "{}");
+  assert.deepEqual(verdictBody, { resource, method: "POST", budgetUsdc: 0.25 });
+  assert.equal(verdictHeaders?.get("authorization"), null);
+  assert.equal(verdictHeaders?.get("payment-signature"), null);
+  assert.equal(verdictHeaders?.get("sec-gpc"), "1");
+  assert.equal(seen?.preflight?.checks?.length, 2);
+  assert.equal(seen?.preflight?.summary?.total, 9);
 });
 
-test("guardedFetch throws VeyraBlockedError when preflight returns block", async () => {
-  await assert.rejects(
-    guardedFetch(
-      resource,
-      { method: "GET" },
-      {
-        budgetUsdc: 0.25,
-        verdictUrl,
-        fetchImpl: async (url) => {
-          if (String(url) === verdictUrl) {
-            return Response.json({
-              preflight: {
-                result: "block",
-                blocking: [{ code: "payto_differs_from_catalog", detail: "Payee mismatch" }],
-                notes: [{ code: "no_reputation_data", detail: "No history" }],
-              },
-            });
-          }
-          return new Response(null, { status: 402 });
-        },
-      },
-    ),
-    (error: unknown) => {
-      assert(error instanceof VeyraBlockedError);
-      assert.equal(error.unavailable, false);
-      assert.equal(error.blocking[0]?.code, "payto_differs_from_catalog");
-      assert.equal(error.notes[0]?.code, "no_reputation_data");
-      return true;
-    },
+test("a 402 whose Arc payee differs from the verdict is blocked", async () => {
+  const { fetchImpl } = stub(
+    () => v2Response([...otherNetworkAccepts(), arcAccept({ payTo: otherPayee })]),
+    () => Response.json(passVerdict()),
+  );
+  await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl }), (error) => {
+    assert.equal(error.unavailable, false);
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+    assert.equal(error.checks.length, 2);
+  });
+});
+
+test("a 402 whose Arc amount differs from the verdict is blocked", async () => {
+  const { fetchImpl } = stub(() => v2Response([arcAccept({ amount: "100001" })]), () => Response.json(passVerdict()));
+  await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl }), (error) => {
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+  });
+});
+
+test("a second Arc payee next to the verified one is blocked, not silently dropped", async () => {
+  const { fetchImpl } = stub(
+    () => v2Response([arcAccept(), arcAccept({ payTo: otherPayee, amount: "200000" })]),
+    () => Response.json(passVerdict()),
+  );
+  await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl }), (error) => {
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+    assert.equal(error.blocking[0]?.meta?.offers, 2);
+    assert.match(String(error.blocking[0]?.meta?.payees), new RegExp(otherPayee.toLowerCase()));
+  });
+});
+
+test("a duplicate identical Arc accept is released once", async () => {
+  const { fetchImpl } = stub(() => v2Response([arcAccept(), arcAccept()]), () => Response.json(passVerdict()));
+  const res = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
+  assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [arcAccept()]);
+});
+
+test("a v1 402 body is filtered to the Arc accept", async () => {
+  const v1Arc = { scheme: "exact", network: ARC_MAINNET_NETWORK, asset: ARC_MAINNET_USDC, payTo: payee,
+    maxAmountRequired: "100000", resource, maxTimeoutSeconds: 60 };
+  const v1Base = { ...v1Arc, network: "base", asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" };
+  const { fetchImpl } = stub(
+    () => Response.json({ x402Version: 1, error: "X-PAYMENT header is required", accepts: [v1Base, v1Arc] }, { status: 402 }),
+    () => Response.json(passVerdict()),
+  );
+  const res = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
+  assert.equal(res.status, 402);
+  assert.equal(res.headers.get("payment-required"), null);
+  const body = await res.json() as Record<string, unknown>;
+  assert.deepEqual(body.accepts, [v1Arc]);
+  assert.equal(body.x402Version, 1);
+  assert.equal(body.error, "X-PAYMENT header is required");
+});
+
+test("an older server without preflight.offer falls back to payTo and priceUsdc", async () => {
+  const { fetchImpl } = stub(() => v2Response([...otherNetworkAccepts(), arcAccept()]), () => Response.json(passVerdict(undefined)));
+  const res = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
+  assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [arcAccept()]);
+
+  const mismatch = stub(() => v2Response([arcAccept({ amount: "90000" })]), () => Response.json(passVerdict(undefined)));
+  await rejectsBlocked(
+    guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl: mismatch.fetchImpl }),
+    (error) => assert.equal(error.blocking[0]?.code, "challenge_mismatch"),
   );
 });
 
-test("guardedFetch fails closed by default when Veyra is unavailable, and allows only when opted out", async () => {
-  for (const brokenVerdict of [
-    () => Promise.resolve(new Response("down", { status: 503 })),
-    () => Promise.reject(new Error("network_down")),
-    () => Promise.resolve(new Response("{}", { status: 200 })),
-  ]) {
-    await assert.rejects(
-      guardedFetch(
-        resource,
-        { method: "GET" },
-        {
-          budgetUsdc: 0.25,
-          verdictUrl,
-          fetchImpl: async (url) => (String(url) === verdictUrl ? brokenVerdict() : new Response(null, { status: 402 })),
-        },
-      ),
-      (error: unknown) => {
-        assert(error instanceof VeyraBlockedError);
-        assert.equal(error.unavailable, true);
-        assert.equal(error.blocking[0]?.code, "veyra_unavailable");
-        return true;
+test("a zero quote releases an amount only up to the budget", async () => {
+  const zero = { amountAtomic: "0" };
+  for (const amount of ["50000", "100000"]) {
+    const within = stub(() => v2Response([arcAccept({ amount })]), () => Response.json(passVerdict(zero)));
+    const res = await guardedFetch(resource, { method: "POST" }, { budgetUsdc: 0.1, verdictUrl, fetchImpl: within.fetchImpl });
+    assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [arcAccept({ amount })]);
+  }
+
+  const over = stub(() => v2Response([arcAccept({ amount: "100001" })]), () => Response.json(passVerdict(zero)));
+  await rejectsBlocked(
+    guardedFetch(resource, { method: "POST" }, { budgetUsdc: 0.1, verdictUrl, fetchImpl: over.fetchImpl }),
+    (error) => assert.equal(error.blocking[0]?.code, "challenge_mismatch"),
+  );
+});
+
+test("a 402 with no readable accepts is blocked as challenge_unreadable", async () => {
+  const { fetchImpl } = stub(() => new Response("payment required", { status: 402 }), () => Response.json(passVerdict()));
+  await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl }), (error) => {
+    assert.equal(error.blocking[0]?.code, "challenge_unreadable");
+    assert.equal(error.unavailable, false);
+  });
+});
+
+test("guardedFetch throws VeyraBlockedError when preflight returns block, carrying checks", async () => {
+  const { fetchImpl } = stub(() => v2Response([arcAccept()]), () => Response.json({
+    preflight: {
+      result: "block",
+      blocking: [{ code: "payto_differs_from_catalog", detail: "Payee mismatch" }],
+      notes: [{ code: "no_reputation_data", detail: "No history" }],
+      checks: [{ code: "payto_differs_from_catalog", status: "tripped", detail: "Payee mismatch" }],
+      summary: { total: 9, tripped: 1, clear: 8, notReported: 0 },
+    },
+  }));
+  await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl }), (error) => {
+    assert.equal(error.unavailable, false);
+    assert.equal(error.blocking[0]?.code, "payto_differs_from_catalog");
+    assert.equal(error.notes[0]?.code, "no_reputation_data");
+    assert.equal(error.checks[0]?.status, "tripped");
+  });
+});
+
+test("4xx refusals are blocks even with onVeyraUnavailable allow", async () => {
+  const refusalWithPreflight = {
+    error: { code: "arc_mainnet_not_offered", message: "The endpoint offered no usable Arc mainnet USDC option in its live x402 challenge." },
+    resource,
+    method: "GET",
+    preflight: {
+      result: "block",
+      blocking: [{ code: "arc_mainnet_usdc_missing", detail: "No valid Arc mainnet (eip155:5042) USDC payment option is present.", meta: { network: null } }],
+      notes: [],
+      checks: [
+        { code: "endpoint_unreachable", status: "clear" },
+        { code: "arc_mainnet_usdc_missing", status: "tripped" },
+        { code: "over_budget", status: "not_reported", reason: "precondition_failed" },
+      ],
+      summary: { total: 9, tripped: 1, clear: 3, notReported: 5 },
+      offer: null,
+    },
+  };
+  const cases: Array<{ status: number; body: unknown; code: string; refusal: string }> = [
+    { status: 422, body: refusalWithPreflight, code: "arc_mainnet_usdc_missing", refusal: "arc_mainnet_not_offered" },
+    { status: 422, body: { error: { code: "no_payable_challenge", message: "No payable challenge." } }, code: "no_payable_challenge", refusal: "no_payable_challenge" },
+    { status: 400, body: { error: { code: "budget_invalid", message: "budgetUsdc must be between 0 and 1." } }, code: "budget_invalid", refusal: "budget_invalid" },
+    { status: 403, body: { error: { code: "forbidden", message: "Forbidden." } }, code: "forbidden", refusal: "forbidden" },
+  ];
+  for (const item of cases) {
+    const { fetchImpl } = stub(() => v2Response([arcAccept()]), () => Response.json(item.body, { status: item.status }));
+    await rejectsBlocked(
+      guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, onVeyraUnavailable: "allow", fetchImpl }),
+      (error) => {
+        assert.equal(error.unavailable, false, item.refusal);
+        assert.equal(error.status, item.status);
+        assert.equal(error.refusalCode, item.refusal);
+        assert.equal(error.blocking[0]?.code, item.code);
       },
     );
   }
+});
 
-  const allowed = await guardedFetch(
-    resource,
-    { method: "GET" },
+test("Veyra unavailable: fails closed by default with a reason, and allow returns the raw 402", async () => {
+  const cases: Array<{ reply: () => Response | Promise<Response>; reason: string }> = [
+    { reply: () => new Response("down", { status: 503 }), reason: "server_error" },
+    { reply: () => new Response("busy", { status: 429 }), reason: "rate_limited" },
+    { reply: () => Promise.reject(new TypeError("fetch failed")), reason: "network_error" },
+    { reply: () => new Response("<html>oops</html>", { status: 200 }), reason: "unparseable_body" },
+    { reply: () => new Response("{}", { status: 200 }), reason: "unparseable_body" },
+    { reply: () => new Response("not json", { status: 422 }), reason: "unparseable_body" },
     {
-      budgetUsdc: 0.25,
-      verdictUrl,
-      onVeyraUnavailable: "allow",
-      fetchImpl: async (url) => (String(url) === verdictUrl
-        ? new Response("down", { status: 503 })
-        : new Response("402-body", { status: 402 })),
+      reply: () => new Response("<!doctype html><title>Vercel Security Checkpoint</title>", {
+        status: 403,
+        headers: { "content-type": "text/html; charset=utf-8", "x-vercel-mitigated": "challenge" },
+      }),
+      reason: "security_challenge",
+    },
+  ];
+  for (const item of cases) {
+    const blockMode = stub(() => v2Response([arcAccept()]), item.reply);
+    await rejectsBlocked(
+      guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl: blockMode.fetchImpl }),
+      (error) => {
+        assert.equal(error.unavailable, true, item.reason);
+        assert.equal(error.unavailableReason, item.reason);
+        assert.equal(error.blocking[0]?.code, "veyra_unavailable");
+        assert.equal(error.blocking[0]?.meta?.reason, item.reason);
+      },
+    );
+
+    const raw = new Response("402-body", { status: 402, headers: { "PAYMENT-REQUIRED": "raw" } });
+    const allowMode = stub(() => raw, item.reply);
+    const allowed = await guardedFetch(resource, { method: "GET" }, {
+      budgetUsdc: 0.25, verdictUrl, onVeyraUnavailable: "allow", fetchImpl: allowMode.fetchImpl,
+    });
+    assert.equal(allowed, raw, `allow returns the untouched 402 (${item.reason})`);
+    assert.equal(await allowed.text(), "402-body");
+  }
+});
+
+test("a verdict timeout is reported as timeout", async () => {
+  const { fetchImpl } = stub(() => v2Response([arcAccept()]), (init) => new Promise<Response>((_, reject) => {
+    // AbortSignal.timeout does not hold the event loop open; a real socket would.
+    const keepAlive = setTimeout(() => {}, 5_000);
+    init?.signal?.addEventListener("abort", () => {
+      clearTimeout(keepAlive);
+      reject(init.signal?.reason);
+    }, { once: true });
+  }));
+  await rejectsBlocked(
+    guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, verdictTimeoutMs: 20, fetchImpl }),
+    (error) => {
+      assert.equal(error.unavailable, true);
+      assert.equal(error.unavailableReason, "timeout");
     },
   );
-  assert.equal(allowed.status, 402);
-  assert.equal(await allowed.text(), "402-body");
+});
+
+test("methods other than GET and POST are blocked before Veyra is asked", async () => {
+  for (const method of ["PUT", "PATCH", "DELETE", "HEAD"]) {
+    const { calls, fetchImpl } = stub(() => v2Response([arcAccept()]), () => Response.json(passVerdict()));
+    await rejectsBlocked(guardedFetch(resource, { method }, { budgetUsdc: 0.25, verdictUrl, fetchImpl }), (error) => {
+      assert.equal(error.blocking[0]?.code, "method_unsupported");
+      assert.equal(error.method, method);
+    });
+    assert.equal(calls.verdict, 0, method);
+    assert.equal(calls.upstream, 1, `${method} reaches the seller unchanged`);
+  }
+
+  // The method of a Request object is forwarded, not replaced with GET.
+  let sentMethod: unknown;
+  const fromRequest = stub(() => v2Response([arcAccept()]), (init) => {
+    sentMethod = JSON.parse(String(init?.body)).method;
+    return Response.json(passVerdict());
+  });
+  await guardedFetch(new Request(resource, { method: "POST", body: "{}" }), undefined, {
+    budgetUsdc: 0.25, verdictUrl, fetchImpl: fromRequest.fetchImpl,
+  });
+  assert.equal(sentMethod, "POST");
+
+  // A deprecated method override that disagrees with the request blocks.
+  const override = stub(() => v2Response([arcAccept()]), () => Response.json(passVerdict()));
+  await rejectsBlocked(
+    guardedFetch(resource, { method: "POST" }, { budgetUsdc: 0.25, verdictUrl, method: "GET", fetchImpl: override.fetchImpl }),
+    (error) => assert.equal(error.blocking[0]?.code, "method_unsupported"),
+  );
+  assert.equal(override.calls.verdict, 0);
+});
+
+test("a URL with credentials is blocked before Veyra is asked", async () => {
+  const { calls, fetchImpl } = stub(() => v2Response([arcAccept()]), () => Response.json(passVerdict()));
+  await rejectsBlocked(
+    guardedFetch("https://user:pass@seller.example/v1/search", { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl }),
+    (error) => assert.equal(error.blocking[0]?.code, "resource_credentials_unsupported"),
+  );
+  assert.equal(calls.verdict, 0);
+});
+
+test("the caller's abort propagates and is never turned into allow", async () => {
+  const controller = new AbortController();
+  let verdictSignal: AbortSignal | undefined;
+  const { fetchImpl } = stub(() => v2Response([arcAccept()]), (init) => new Promise<Response>((_, reject) => {
+    verdictSignal = init?.signal ?? undefined;
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    setTimeout(() => controller.abort(new Error("caller cancelled")), 5);
+  }));
+  await assert.rejects(
+    guardedFetch(resource, { method: "GET", signal: controller.signal }, {
+      budgetUsdc: 0.25, verdictUrl, onVeyraUnavailable: "allow", fetchImpl,
+    }),
+    (error: unknown) => {
+      assert(!(error instanceof VeyraBlockedError));
+      assert.equal((error as Error).message, "caller cancelled");
+      return true;
+    },
+  );
+  assert.equal(verdictSignal?.aborted, true);
 });

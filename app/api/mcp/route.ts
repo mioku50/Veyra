@@ -49,7 +49,7 @@ function handle(request: Request): Promise<Response> | Response {
   const caller = callerKey(request);
   return createMcpHandler((server) => {
     server.registerTool("veyra_check_endpoint", {
-      description: "Check the live USDC offer for an x402 endpoint on Arc mainnet before paying. Returns an unsigned verdict, evidence, and deterministic preflight (`pass` means no blocking fact was found, not an endorsement).",
+      description: "Check the live USDC offer for an x402 endpoint on Arc mainnet before paying. Act on `preflight.result`: `pass` means no concrete reason not to pay was found, not an endorsement of the seller; `block` means do not pay. `preflight.checks` lists every evaluated condition (clear, tripped or not_reported) and `preflight.offer` is the exact Arc accept evaluated. A refusal about the seller (endpoint unreachable, no Arc offer) returns isError with the same preflight, always block. Veyra never pays.",
       inputSchema: z.strictObject({
         resource,
         method: method.optional().describe("If omitted, use the live offer or catalogue method."),

@@ -5,8 +5,11 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { BRAND } from "../lib/brand.ts";
 import {
+  ARC_STATE_MONTH_PATTERN,
   ARC_STATE_SQL_PATH,
   computeArcStateReport,
+  index7dFromSummary,
+  labelStoredSnapshot,
   type ArcStateCheckRow,
   type ArcStateListingRow,
   type ArcStatePriorSnapshot,
@@ -132,6 +135,8 @@ test("computeArcStateReport is deterministic and matches exact counts, shares, b
     anyRate: 0.4,
     paytoChangedCount: 1,
     paytoChangedRate: 0.2,
+    paytoChangedEndpoints: 1,
+    payeeChangePairs: [],
     priceChangedCount: 1,
     priceChangedRate: 0.2,
     railChangedCount: 1,
@@ -243,4 +248,103 @@ test("methodology wording uses Observed attribution and omits verification claim
   ]) {
     assert(sql.includes(marker), `${ARC_STATE_SQL_PATH} must reference ${marker}`);
   }
+});
+
+test("payee drift is broken down by payee pair, so one operator is not read as the market", () => {
+  const walletA = "0xa4751f" + "0".repeat(34);
+  const walletB = "0xb8491f" + "0".repeat(34);
+  const other = (n: number) => "0x" + n.toString(16).padStart(40, "e");
+  const driftChecks: ArcStateCheckRow[] = [];
+  const hostnameByKey = new Map<string, string>();
+  // One operator rotating two wallets: 97 checks across 20 endpoints on 9 hosts,
+  // half listed with A and answering B, half the other way round.
+  for (let i = 0; i < 97; i += 1) {
+    const key = (i % 20).toString(16).padStart(64, "0");
+    hostnameByKey.set(key, `w${i % 20 % 9}.workers.example`);
+    driftChecks.push({
+      resource_key: key, checked_at: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString(),
+      http_status: 402, arc_challenge: true, live_amount: "100000",
+      live_payee: i % 2 ? walletA : walletB.toUpperCase().replace("0X", "0x"), listed_payee: i % 2 ? walletB : walletA,
+      drift: ["payto_changed"], latency_ms: 10,
+    });
+  }
+  // Three unrelated sellers, one change each.
+  for (let i = 0; i < 3; i += 1) {
+    const key = (100 + i).toString(16).padStart(64, "0");
+    hostnameByKey.set(key, `seller${i}.example`);
+    driftChecks.push({
+      resource_key: key, checked_at: "2026-11-02T00:00:00.000Z", http_status: 402, arc_challenge: true,
+      live_amount: "100000", live_payee: other(i), listed_payee: other(i + 10), drift: ["payto_changed"], latency_ms: 10,
+    });
+  }
+  // A clean check and a payto_changed check with no live payee (no pair).
+  driftChecks.push({ resource_key: "f".repeat(64), checked_at: "2026-11-03T00:00:00.000Z", http_status: 402, arc_challenge: true,
+    live_amount: "100000", live_payee: walletA, listed_payee: walletA, drift: [], latency_ms: 10 });
+  driftChecks.push({ resource_key: "e".repeat(64), checked_at: "2026-11-03T00:00:00.000Z", http_status: 200, arc_challenge: false,
+    live_amount: null, live_payee: null, listed_payee: walletA, drift: ["payto_changed"], latency_ms: 10 });
+
+  const report = computeArcStateReport({ snapshotAt: new Date("2026-11-30T12:00:00.000Z"), listings, checks: driftChecks, hostnameByKey });
+  assert.equal(report.drift.paytoChangedCount, 101);
+  assert.equal(report.drift.paytoChangedEndpoints, 24);
+  assert.equal(report.drift.payeeChangePairs.length, 4);
+  const [top, ...rest] = report.drift.payeeChangePairs;
+  assert.deepEqual(top.payees, [walletA, walletB], "lowercase, unordered");
+  assert.equal(top.events, 97);
+  assert.equal(top.endpoints, 20);
+  assert.equal(top.hosts, 9, "one pair spans nine hosts: a host is not an operator");
+  assert.equal(top.share, 0.9604);
+  assert.ok(rest.every((pair) => pair.events === 1 && pair.hosts === 1));
+  assert.ok(report.methodology.limitations.some((line) => line.startsWith("A host is not an operator")));
+
+  const withoutHosts = computeArcStateReport({ snapshotAt: new Date("2026-11-30T12:00:00.000Z"), listings, checks: driftChecks });
+  assert.equal(withoutHosts.drift.payeeChangePairs[0].hosts, null, "hosts not read are not reported as zero");
+
+  const many = computeArcStateReport({
+    snapshotAt: new Date("2026-11-30T12:00:00.000Z"), listings,
+    checks: Array.from({ length: 8 }, (_, i) => ({ ...driftChecks[97], live_payee: other(i), listed_payee: other(i + 20) })),
+  });
+  assert.equal(many.drift.payeeChangePairs.length, 5, "top five only");
+});
+
+test("live and stored figures are labelled apart", () => {
+  const live = computeArcStateReport({ snapshotAt: new Date("2026-11-30T12:00:00.000Z"), listings, checks });
+  assert.equal(live.kind, "live");
+  assert.equal(live.computedAt, "2026-11-30T12:00:00.000Z");
+  assert.equal(live.schemaVersion, 1);
+  assert.ok(live.methodology.limitations.some((line) => /Only aggregates are stored/.test(line) && /cannot be recomputed/.test(line)));
+
+  // A snapshot written before the label existed is still served as a snapshot.
+  const { kind: _kind, computedAt: _computedAt, ...legacyPayload } = live;
+  const stored = labelStoredSnapshot({ snapshot_month: "2026-11-01", snapshot_at: "2026-11-24T20:35:19Z", payload: legacyPayload });
+  assert.equal(stored.kind, "snapshot");
+  assert.equal(stored.computedAt, live.snapshotAt);
+  assert.equal(labelStoredSnapshot({ snapshot_month: "2026-11-01", snapshot_at: "2026-11-24T20:35:19Z", payload: { ...live } }).kind, "snapshot");
+
+  assert.ok(ARC_STATE_MONTH_PATTERN.test("2026-11"));
+  for (const bad of ["2026-13", "2026-1", "2026-11-01", "../x", ""]) assert.ok(!ARC_STATE_MONTH_PATTERN.test(bad), bad);
+
+  const writer = readFileSync(resolve(REPO_ROOT, "lib/discovery/arc-state.ts"), "utf8");
+  assert.match(writer, /payload: \{ \.\.\.report, kind: "snapshot" \}/, "a stored month is written as a snapshot");
+});
+
+test("/state and /state.json read one cached object", () => {
+  const cache = readFileSync(resolve(REPO_ROOT, "lib/discovery/arc-state-cache.ts"), "utf8");
+  assert.match(cache, /export async function getCachedArcStateReport\(\)[^{]*\{\s*return getCachedArcStatePayload\(\);\s*\}/);
+  assert.equal((cache.match(/unstable_cache\(/g) ?? []).length, 1, "one cache entry");
+  const route = readFileSync(resolve(REPO_ROOT, "app/state.json/route.ts"), "utf8");
+  assert.match(route, /getCachedArcStatePayload\(\)/);
+  assert.match(route, /readArcStateSnapshot\(month\)/);
+
+  assert.equal(index7dFromSummary(null), null);
+  assert.deepEqual(index7dFromSummary({
+    listings: 4955, hosts: 116, checks7d: 600, arcChallengeChecks7d: 593, arcChallengeRate7d: 593 / 600,
+    asOf: "2026-11-30T12:00:00.000Z", checkedEndpoints7d: 580, checkedHosts7d: 40,
+  }), {
+    windowDays: 7, asOf: "2026-11-30T12:00:00.000Z", listings: 4955, hosts: 116, checks: 600,
+    arcChallengeChecks: 593, arcChallengeRate: 593 / 600, checkedEndpoints: 580, checkedHosts: 40,
+  });
+
+  const sql = readFileSync(resolve(REPO_ROOT, ARC_STATE_SQL_PATH), "utf8");
+  assert.doesNotMatch(sql, /Exact historical reproduction/, "the SQL no longer claims to reproduce stored snapshots");
+  assert.match(sql, /cannot reproduce a stored monthly snapshot/);
 });

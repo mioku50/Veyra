@@ -1150,6 +1150,9 @@
           "200": {
             "description": "Updated webhook"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
@@ -1166,6 +1169,9 @@
         "responses": {
           "200": {
             "description": "Webhook deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1185,6 +1191,9 @@
         "responses": {
           "202": {
             "description": "Test delivery scheduled"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1206,6 +1215,9 @@
           "200": {
             "description": "Secret rotated"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
@@ -1225,6 +1237,9 @@
           "200": {
             "description": "Delivery metadata without response bodies or secrets"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
@@ -1240,7 +1255,8 @@
           "200": {
             "description": "Deliverable commitment hashes and submit arguments"
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/erc8183/v1/evaluations": {
@@ -1256,6 +1272,9 @@
         "responses": {
           "200": {
             "description": "Evaluation execution status and report URL"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           }
         }
       }
@@ -1268,6 +1287,9 @@
         "responses": {
           "200": {
             "description": "Sanitized evaluation result"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           }
         }
       }
@@ -1492,7 +1514,14 @@
         "summary": "Discover Eligible Counterparties",
         "description": "Queries active and registered counterparties on Arc Testnet matching service capabilities or tags.",
         "operationId": "discoverCounterparties",
-        "security": [],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "ownerSession": []
+          }
+        ],
         "parameters": [
           {
             "name": "capability",
@@ -1553,6 +1582,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "No valid credential. This route needs a Machine API credential or a verified owner-wallet session. For an account-free, pay-per-call counterparty selection, use POST /api/x402/v1/arc/select (paid in USDC on Arc mainnet; it selects and never pays or executes)."
           }
         }
       }
@@ -1562,7 +1594,14 @@
         "summary": "Select Optimal Counterparty",
         "description": "Evaluates and ranks candidate counterparties using multi-criteria optimization across reputation, execution reliability, latency, and budget constraints.",
         "operationId": "selectCounterparty",
-        "security": [],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "ownerSession": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1640,6 +1679,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "No valid credential. This route needs a Machine API credential or a verified owner-wallet session. For an account-free, pay-per-call counterparty selection, use POST /api/x402/v1/arc/select (paid in USDC on Arc mainnet; it selects and never pays or executes)."
           }
         }
       }
@@ -1863,7 +1905,14 @@
         "summary": "Retrieve Selection Result",
         "description": "Retrieves a previously computed counterparty selection by ID, including ranking details and proof hashes.",
         "operationId": "getSelectionResult",
-        "security": [],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "ownerSession": []
+          }
+        ],
         "parameters": [
           {
             "name": "selectionId",
@@ -1878,6 +1927,9 @@
           "200": {
             "description": "Saved selection result"
           },
+          "401": {
+            "description": "No valid credential. This route needs a Machine API credential or a verified owner-wallet session. For an account-free, pay-per-call counterparty selection, use POST /api/x402/v1/arc/select (paid in USDC on Arc mainnet; it selects and never pays or executes)."
+          },
           "404": {
             "description": "Selection not found"
           }
@@ -1889,7 +1941,14 @@
         "summary": "Get Signed Trust Clearance for Selection",
         "description": "Generates an EIP-712 signed clearance ticket for the chosen candidate in a selection result, allowing onchain execution.",
         "operationId": "getSelectionClearance",
-        "security": [],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "ownerSession": []
+          }
+        ],
         "parameters": [
           {
             "name": "selectionId",
@@ -1906,6 +1965,9 @@
           },
           "400": {
             "description": "Selection is not executable"
+          },
+          "401": {
+            "description": "No valid credential. This route needs a Machine API credential or a verified owner-wallet session. For an account-free, pay-per-call counterparty selection, use POST /api/x402/v1/arc/select (paid in USDC on Arc mainnet; it selects and never pays or executes)."
           },
           "404": {
             "description": "Selection not found"
@@ -1929,7 +1991,17 @@
         "summary": "List Execution Mandates by Owner",
         "description": "Returns active and historical execution mandates for a given owner wallet.",
         "operationId": "listExecutionMandates",
-        "security": [],
+        "security": [
+          {
+            "ownerSession": []
+          },
+          {
+            "ownerSessionBearer": []
+          },
+          {
+            "walletSignature": []
+          }
+        ],
         "parameters": [
           {
             "name": "ownerWallet",
@@ -1943,6 +2015,9 @@
         "responses": {
           "200": {
             "description": "List of mandates"
+          },
+          "401": {
+            "description": "No valid credential. This route needs an owner-wallet session or a wallet-signed request. For an account-free, pay-per-call counterparty selection, use POST /api/x402/v1/arc/select (paid in USDC on Arc mainnet; it selects and never pays or executes)."
           }
         }
       }
@@ -1978,10 +2053,23 @@
         "summary": "Prepare Execution Intent",
         "description": "Preflights selection and policy checks, issues clearance, and prepares rail payload without committing funds.",
         "operationId": "prepareExecution",
-        "security": [],
+        "security": [
+          {
+            "ownerSession": []
+          },
+          {
+            "ownerSessionBearer": []
+          },
+          {
+            "walletSignature": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Prepared execution payload"
+          },
+          "401": {
+            "description": "No valid credential. This route needs an owner-wallet session or a wallet-signed request. For an account-free, pay-per-call counterparty selection, use POST /api/x402/v1/arc/select (paid in USDC on Arc mainnet; it selects and never pays or executes)."
           },
           "422": {
             "description": "Preflight revalidation failed"
@@ -1994,7 +2082,17 @@
         "summary": "Execute Prepared Intent",
         "description": "Executes a prepared intent across ERC-8183 or x402, ingests reputation evidence, and updates state.",
         "operationId": "executePreparedIntent",
-        "security": [],
+        "security": [
+          {
+            "ownerSession": []
+          },
+          {
+            "ownerSessionBearer": []
+          },
+          {
+            "walletSignature": []
+          }
+        ],
         "parameters": [
           {
             "name": "executionId",
@@ -2009,6 +2107,9 @@
           "200": {
             "description": "Execution result"
           },
+          "401": {
+            "description": "No valid credential. This route needs an owner-wallet session or a wallet-signed request. For an account-free, pay-per-call counterparty selection, use POST /api/x402/v1/arc/select (paid in USDC on Arc mainnet; it selects and never pays or executes)."
+          },
           "422": {
             "description": "Budget or preflight rejected"
           }
@@ -2020,10 +2121,23 @@
         "summary": "Run Autonomous Autopilot Execution",
         "description": "Discovers counterparty, selects winner, preflights, and executes under an active mandate.",
         "operationId": "runAutopilotExecution",
-        "security": [],
+        "security": [
+          {
+            "ownerSession": []
+          },
+          {
+            "ownerSessionBearer": []
+          },
+          {
+            "walletSignature": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Execution result"
+          },
+          "401": {
+            "description": "No valid credential. This route needs an owner-wallet session or a wallet-signed request. For an account-free, pay-per-call counterparty selection, use POST /api/x402/v1/arc/select (paid in USDC on Arc mainnet; it selects and never pays or executes)."
           },
           "503": {
             "description": "Autopilot disabled"
@@ -2036,6 +2150,9 @@
     },
     "/api/x402/v1/arc/select": {
       "$ref": "/openapi/veyra-arc-trust-api.json#/paths/~1api~1x402~1v1~1arc~1select"
+    },
+    "/api/x402/v1/verdict": {
+      "$ref": "/openapi/veyra-arc-trust-api.json#/paths/~1api~1x402~1v1~1verdict"
     }
   },
   "components": {
@@ -2045,6 +2162,24 @@
         "scheme": "bearer",
         "bearerFormat": "aac_live_...",
         "description": "Veyra Agent API Bearer credential token (`aac_live_...`)"
+      },
+      "ownerSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "byoa_owner_session",
+        "description": "The owner-wallet session Veyra sets after a wallet sign-in on the site."
+      },
+      "ownerSessionBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Veyra owner session",
+        "description": "The same owner-wallet session token, sent as a bearer token."
+      },
+      "walletSignature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Wallet-Signature",
+        "description": "A wallet-signed request: X-Wallet-Address, X-Wallet-Signature, X-Wallet-Timestamp (within 60 seconds) and X-Wallet-Nonce. The signature covers the method, path with query, body, audience, nonce and timestamp."
       }
     },
     "parameters": {

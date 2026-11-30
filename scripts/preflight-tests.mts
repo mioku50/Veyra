@@ -6,8 +6,20 @@ import { hashCanonical } from "../lib/counterparty-selection/canonical.ts";
 import type { MarketplaceSelection } from "../lib/counterparty-selection/marketplace.ts";
 import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../lib/wallet/arc.ts";
 import { selectAnswer } from "../lib/x402/trust-api/answers.ts";
-import { buildCircleRecipientAllowlistCommand } from "../lib/x402/trust-api/circle-policy.ts";
-import { buildVerdictPreflight, type BuildPreflightInput } from "../lib/x402/trust-api/preflight.ts";
+import {
+  buildCircleRecipientAllowlistCommand,
+  CIRCLE_ALLOWLIST_SCOPE_WARNING,
+  CIRCLE_VIEW_RULES_COMMAND,
+} from "../lib/x402/trust-api/circle-policy.ts";
+import {
+  buildRefusalPreflight,
+  buildVerdictPreflight,
+  PREFLIGHT_BLOCKING_CODES,
+  PREFLIGHT_PASS_DISCLAIMER,
+  type BuildPreflightInput,
+  type RefusalStage,
+  type VerdictPreflight,
+} from "../lib/x402/trust-api/preflight.ts";
 import { publicVerdict } from "../lib/x402/trust-api/http.ts";
 import { resourceKeyFor } from "../lib/x402/trust-api/resource.ts";
 import { computeTrustApiVerdict } from "../lib/x402/trust-api/verdict.ts";
@@ -263,4 +275,441 @@ test("Circle CLI allowlist generator emits exact skill flags and filters non-pas
   assert.deepEqual(arcResponse.circlePolicyCommand?.targets, [payToA]);
   assert(arcResponse.circlePolicyCommand?.command.includes("--rule-type recipient-allowlist"));
   assert(arcResponse.circlePolicyCommand?.command.includes("--policy-type stablecoin"));
+});
+
+test("Circle allowlist advice never resets limits and states its scope", () => {
+  const generated = buildCircleRecipientAllowlistCommand([payToA]);
+  assert(generated);
+  const advice = `${generated.command} ${generated.note} ${generated.warning}`;
+  // A reset deletes every custom policy, spending limits included.
+  assert.doesNotMatch(advice, /limit reset[^.;]*--yes/, "no reset with --yes");
+  assert.doesNotMatch(advice.replace("Never add --yes", ""), /--yes/, "--yes appears only as something never to use");
+  assert.doesNotMatch(advice, /`circle wallet limit reset/, "no reset command is handed out");
+  assert.match(generated.note, /Never add --yes/);
+  assert.match(generated.note, /coexists/);
+  assert.match(generated.note, /spending limits/);
+  assert(generated.note.includes(CIRCLE_VIEW_RULES_COMMAND), "the note says how to read the current rules first");
+  assert.match(generated.note, /re-add each rule/);
+  assert.match(generated.note, /OTP/);
+  assert.equal(generated.warning, CIRCLE_ALLOWLIST_SCOPE_WARNING);
+  assert.match(generated.warning, /only to the listed addresses/);
+  assert.match(generated.warning, /not a guarantee/);
+  assert.match(generated.warning, /x402 signatures or Gateway nanopayments/);
+  assert.doesNotMatch(advice, /\b(verified|safe|guaranteed|trusted)\b/i);
+
+  // Flags as Circle CLI 1.4.0 documents them for a recipient rule.
+  assert.match(generated.command, /^circle wallet limit set --address <YOUR_AGENT_WALLET> --chain ARC --policy-type stablecoin --rule-type recipient-allowlist --targets "\[0x[0-9a-fA-F]{40}\]" --output json$/);
+  assert.doesNotMatch(generated.command, /--per-tx|--daily|--weekly|--monthly|--yes/);
+});
+
+/* ---- contract v1: every condition reported, in order ---- */
+
+const arcUsdc = ARC_MAINNET_USDC_ADDRESS;
+const payTo9 = "0x9999999999999999999999999999999999999999";
+const fixedIssuedAt = "2026-11-30T17:13:30.000Z";
+
+function assertPreflightInvariants(out: VerdictPreflight, label: string) {
+  assert.deepEqual(out.checks.map((check) => check.code), [...PREFLIGHT_BLOCKING_CODES], `${label}: order`);
+  assert.equal(out.checks.length, 9, `${label}: nine checks`);
+  const tripped = out.checks.filter((check) => check.status === "tripped").map((check) => check.code);
+  assert.deepEqual(out.blocking.map((signal) => signal.code), tripped, `${label}: tripped <=> blocking`);
+  for (const check of out.checks) {
+    assert.equal(check.reason !== undefined, check.status === "not_reported", `${label}: reason iff not_reported (${check.code})`);
+    if (check.status === "tripped") {
+      assert.equal(check.detail, out.blocking.find((signal) => signal.code === check.code)?.detail, `${label}: detail`);
+    }
+  }
+  assert.equal(out.summary.total, out.checks.length, `${label}: total`);
+  assert.equal(out.summary.tripped, tripped.length, `${label}: tripped`);
+  assert.equal(out.summary.clear, out.checks.filter((check) => check.status === "clear").length, `${label}: clear`);
+  assert.equal(out.summary.notReported, out.checks.filter((check) => check.status === "not_reported").length, `${label}: notReported`);
+  assert.equal(out.summary.tripped + out.summary.clear + out.summary.notReported, out.summary.total, `${label}: sum`);
+  assert.equal(out.result, out.summary.tripped > 0 ? "block" : "pass", `${label}: result`);
+  assert.equal(out.meaning, PREFLIGHT_PASS_DISCLAIMER);
+  assert.match(out.meaning, /no concrete reason not to pay/);
+  assert.doesNotMatch(out.meaning, /\b(verified|safe|guaranteed|trusted)\b/i);
+}
+
+function statusOf(out: VerdictPreflight, code: string) {
+  const check = out.checks.find((entry) => entry.code === code);
+  assert(check, `missing check ${code}`);
+  return check.status === "not_reported" ? `not_reported:${check.reason}` : check.status;
+}
+
+test("preflight.checks has nine conditions in contract order, tripped <=> blocking, and a consistent summary", () => {
+  const variants: Array<[string, Partial<BuildPreflightInput>]> = [
+    ["base", {}],
+    ["unreachable", { probe: { ...basePreflightInput().probe, reachable: false, criticalFailure: "endpoint_reachable" } }],
+    ["no 402", { probe: { ...basePreflightInput().probe, respondedWith402: false, criticalFailure: "x402_challenge_returned" } }],
+    ["unparseable", { probe: { ...basePreflightInput().probe, challengeParseable: false, criticalFailure: "challenge_parseable" } }],
+    ["critical", { probe: { ...basePreflightInput().probe, criticalFailure: "accepts_matches_catalog" } }],
+    ["base network", { network: "eip155:8453" }],
+    ["two offers", { arcOffers: [{ payTo: payToA, amountAtomic: "100000" }, { payTo: payTo9, amountAtomic: "200000" }] }],
+    ["over budget", { priceUsdc: 2, budgetUsdc: 1 }],
+    ["catalog swap", { catalogPayTo: payToB }],
+    ["zero quote", { priceUnknown: true, priceUsdc: 0 }],
+    ["testnet", { scope: "testnet_clearance", network: "eip155:5042002" }],
+    ["references error", { references: {
+      catalog: { status: "error", source: "arc_offer_index" },
+      lastCheck: { status: "error", source: "arc_offer_checks" },
+    } }],
+  ];
+  for (const [label, overrides] of variants) {
+    assertPreflightInvariants(buildVerdictPreflight(basePreflightInput(overrides)), label);
+  }
+
+  const unreachable = buildVerdictPreflight(basePreflightInput({
+    probe: { ...basePreflightInput().probe, reachable: false, criticalFailure: "endpoint_reachable" },
+  }));
+  assert.deepEqual(unreachable.blocking.map((signal) => signal.code), ["endpoint_unreachable"]);
+  for (const code of PREFLIGHT_BLOCKING_CODES.slice(1)) {
+    assert.equal(statusOf(unreachable, code), "not_reported:precondition_failed", code);
+  }
+});
+
+test("each not_reported reason carries its matching note", () => {
+  const noCatalog = buildVerdictPreflight(basePreflightInput({ catalogPayTo: null }));
+  assert.equal(noCatalog.result, "pass");
+  assert.equal(statusOf(noCatalog, "payto_differs_from_catalog"), "not_reported:no_catalog_reference");
+  assert(noCatalog.notes.some((note) => note.code === "no_catalog_reference"));
+
+  const noSaved = buildVerdictPreflight(basePreflightInput({ lastCheckPayTo: null, lastObservationPayTo: null }));
+  assert.equal(statusOf(noSaved, "payto_differs_from_last_check"), "not_reported:no_saved_check");
+  assert(noSaved.notes.some((note) => note.code === "no_saved_check"));
+  assert.equal(noSaved.checks.at(-1)?.measured, payToA);
+
+  const unavailable = buildVerdictPreflight(basePreflightInput({ references: {
+    catalog: { status: "error", source: "arc_offer_index" },
+    lastCheck: { status: "error", source: "arc_offer_checks" },
+  } }));
+  assert.equal(unavailable.result, "pass", "an unreadable reference is not a block, and not agreement either");
+  assert.equal(statusOf(unavailable, "payto_differs_from_catalog"), "not_reported:reference_unavailable");
+  assert.equal(statusOf(unavailable, "payto_differs_from_last_check"), "not_reported:reference_unavailable");
+  assert.equal(unavailable.notes.filter((note) => note.code === "reference_unavailable").length, 1);
+
+  const zeroQuote = buildVerdictPreflight(basePreflightInput({ priceUnknown: true, priceUsdc: 0 }));
+  assert.equal(statusOf(zeroQuote, "over_budget"), "not_reported:price_unknown");
+  assert(zeroQuote.notes.some((note) => note.code === "price_not_quoted"));
+
+  const testnet = buildVerdictPreflight(basePreflightInput({
+    scope: "testnet_clearance", network: "eip155:5042002", catalogPayTo: null, lastCheckPayTo: null, lastObservationPayTo: null,
+  }));
+  assert.equal(testnet.result, "pass", "a testnet clearance never reads block for not being on Arc mainnet");
+  for (const code of ["arc_mainnet_usdc_missing", "multiple_arc_offers", "payto_differs_from_catalog", "payto_differs_from_last_check"]) {
+    assert.equal(statusOf(testnet, code), "not_reported:not_applicable", code);
+  }
+  assert(!testnet.notes.some((note) => ["no_catalog_reference", "no_saved_check"].includes(note.code)));
+
+  const noArc = buildVerdictPreflight(basePreflightInput({ network: "eip155:8453" }));
+  assert.equal(statusOf(noArc, "multiple_arc_offers"), "not_reported:precondition_failed");
+  assert.equal(statusOf(noArc, "payto_differs_from_catalog"), "not_reported:precondition_failed");
+});
+
+const contractProbe: BuildPreflightInput["probe"] = {
+  reachable: true,
+  respondedWith402: true,
+  challengeParseable: true,
+  criticalFailure: null,
+  failedChecks: ["declares_output_schema"],
+  httpStatus: 402,
+  latencyMs: 265,
+  integrityScore: 75,
+  challengeTransport: "payment_required_header",
+};
+const contractOffer = {
+  scheme: "exact", network: ARC_MAINNET_NETWORK, asset: arcUsdc, payTo: payToA, amountAtomic: "100000", maxTimeoutSeconds: 60,
+};
+function contractInput(budgetUsdc: number): BuildPreflightInput {
+  return {
+    probe: contractProbe,
+    network: ARC_MAINNET_NETWORK,
+    livePayTo: payToA,
+    priceUsdc: 0.1,
+    priceUnknown: false,
+    budgetUsdc,
+    references: {
+      catalog: { status: "found", payTo: payToA, observedAt: "2026-11-30T12:00:04Z", source: "arc_offer_index" },
+      lastCheck: { status: "absent", source: "arc_offer_checks" },
+    },
+    arcOffers: [{ payTo: payToA, amountAtomic: "100000" }],
+    offer: contractOffer,
+    scope: "public_arc",
+    evaluatedAt: fixedIssuedAt,
+    reasons: [],
+    statisticalEvidenceAvailable: true,
+  };
+}
+
+test("the contract's PASS example", () => {
+  const out = buildVerdictPreflight(contractInput(1));
+  assertPreflightInvariants(out, "contract pass");
+  assert.deepEqual(out, {
+    result: "pass",
+    blocking: [],
+    notes: [
+      { code: "missing_output_schema", detail: "Challenge and catalog do not declare an output schema." },
+      { code: "no_saved_check", detail: "No saved Veyra check of this endpoint has a live payee to compare with." },
+    ],
+    checks: [
+      { code: "endpoint_unreachable", status: "clear", measured: "HTTP 402 in 265 ms" },
+      { code: "no_402_response", status: "clear", measured: 402 },
+      { code: "challenge_unparseable", status: "clear", measured: "x402 v2, integrity 75/100" },
+      { code: "critical_failure", status: "clear" },
+      { code: "arc_mainnet_usdc_missing", status: "clear", measured: ARC_MAINNET_NETWORK, reference: { source: "arc_mainnet", value: arcUsdc } },
+      { code: "multiple_arc_offers", status: "clear", measured: 1 },
+      { code: "over_budget", status: "clear", measured: "0.100000", reference: { source: "caller_budget", value: "1.000000" } },
+      { code: "payto_differs_from_catalog", status: "clear", measured: payToA,
+        reference: { source: "arc_offer_index", value: payToA, observedAt: "2026-11-30T12:00:04Z" } },
+      { code: "payto_differs_from_last_check", status: "not_reported", reason: "no_saved_check", measured: payToA },
+    ],
+    summary: { total: 9, tripped: 0, clear: 8, notReported: 1 },
+    offer: contractOffer,
+    meaning: PREFLIGHT_PASS_DISCLAIMER,
+    evaluatedAt: fixedIssuedAt,
+  });
+});
+
+test("the contract's BLOCK example (budget 0.01)", () => {
+  const out = buildVerdictPreflight(contractInput(0.01));
+  assertPreflightInvariants(out, "contract block");
+  assert.equal(out.result, "block");
+  assert.deepEqual(out.blocking, [{
+    code: "over_budget",
+    detail: "Quoted price 0.100000 USDC exceeds caller budget 0.010000 USDC.",
+    meta: { priceUsdc: 0.1, budgetUsdc: 0.01 },
+  }]);
+  assert.deepEqual(out.checks[6], {
+    code: "over_budget", status: "tripped", measured: "0.100000",
+    reference: { source: "caller_budget", value: "0.010000" },
+    detail: "Quoted price 0.100000 USDC exceeds caller budget 0.010000 USDC.",
+  });
+  assert.deepEqual(out.summary, { total: 9, tripped: 1, clear: 7, notReported: 1 });
+  assert.deepEqual(out.offer, contractOffer);
+});
+
+test("buildRefusalPreflight trips the failed stage, clears the ones before, and measures nothing after", () => {
+  const evaluatedAt = "2026-11-30T17:20:00.000Z";
+  const expectations: Array<[RefusalStage, string, number]> = [
+    ["unreachable", "endpoint_unreachable", 0],
+    ["no_402", "no_402_response", 1],
+    ["unparseable", "challenge_unparseable", 2],
+    ["no_arc_offer", "arc_mainnet_usdc_missing", 3],
+  ];
+  for (const [stage, code, clearBefore] of expectations) {
+    const out = buildRefusalPreflight({ stage, evaluatedAt, httpStatus: stage === "no_402" ? 200 : 402 });
+    assertPreflightInvariants(out, stage);
+    assert.equal(out.result, "block");
+    assert.deepEqual(out.blocking.map((signal) => signal.code), [code]);
+    assert.equal(out.summary.clear, clearBefore);
+    assert.equal(out.summary.notReported, 9 - clearBefore - 1);
+    assert.equal(out.offer, null);
+    assert.deepEqual(out.notes, []);
+    assert.equal(out.evaluatedAt, evaluatedAt);
+  }
+  const noArc = buildRefusalPreflight({ stage: "no_arc_offer", evaluatedAt, networks: ["eip155:8453", "eip155:8453"] });
+  assert.deepEqual(noArc.blocking[0].meta, { network: null, offeredNetworks: "eip155:8453" });
+  assert.equal(statusOf(noArc, "critical_failure"), "not_reported:precondition_failed");
+  assert.equal(statusOf(noArc, "challenge_unparseable"), "clear");
+});
+
+/* ---- multiple Arc offers in one live 402 ---- */
+
+type Filter = { op: string; column: string; value: unknown };
+type TableHandler = (filters: Filter[]) => { data: unknown[] | null; error: { code: string } | null };
+
+/** A chainable stand-in for the Supabase client that records each query. */
+function fakeDb(tables: Record<string, TableHandler>, log: Array<{ table: string; filters: Filter[] }> = []) {
+  return {
+    from(table: string) {
+      const filters: Filter[] = [];
+      const builder: Record<string, unknown> = {
+        select: () => builder,
+        eq: (column: string, value: unknown) => { filters.push({ op: "eq", column, value }); return builder; },
+        not: (column: string, op: string, value: unknown) => { filters.push({ op: `not.${op}`, column, value }); return builder; },
+        order: () => builder,
+        limit: () => builder,
+        insert: async () => ({ error: null }),
+        then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
+          log.push({ table, filters });
+          const handler = tables[table] ?? (() => ({ data: [], error: null }));
+          return Promise.resolve().then(() => handler(filters)).then(resolve, reject);
+        },
+      };
+      return builder;
+    },
+  } as never;
+}
+
+function challenge402(accepts: Array<Record<string, unknown>>) {
+  const header = Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64");
+  return new Response(null, { status: 402, headers: { "PAYMENT-REQUIRED": header } });
+}
+
+function arcAccept(payTo: string, amount: string) {
+  return { scheme: "exact", network: ARC_MAINNET_NETWORK, asset: arcUsdc, payTo, amount, maxTimeoutSeconds: 60 };
+}
+
+const sellerUrl = "https://seller.example.test/labels";
+const matchingReferences = {
+  catalog: { status: "found" as const, payTo: payToA, source: "arc_offer_index" as const },
+  lastCheck: { status: "found" as const, payTo: payToA, priceUsdc: 0.1, source: "arc_offer_checks" as const },
+};
+
+async function verdictFor(
+  fetchImpl: (url: string, init: RequestInit) => Promise<Response>,
+  extra: Partial<Parameters<typeof computeTrustApiVerdict>[0]> = {},
+) {
+  return computeTrustApiVerdict({
+    resource: sellerUrl,
+    method: "GET",
+    budgetUsdc: 1,
+    now: new Date(fixedIssuedAt),
+    publicArc: true,
+    probeFetchImpl: fetchImpl,
+    arcIndexReference: matchingReferences,
+    ...extra,
+  });
+}
+
+test("a live 402 with two different Arc offers blocks with multiple_arc_offers", async () => {
+  setByoaClientForTesting(fakeDb({}));
+  try {
+    const twoArc = await verdictFor(async () => challenge402([arcAccept(payTo9, "200000"), arcAccept(payToA, "100000")]));
+    assertPreflightInvariants(twoArc.preflight, "two-arc-accepts");
+    assert.equal(twoArc.preflight.result, "block");
+    assert.deepEqual(twoArc.preflight.blocking.map((signal) => signal.code), ["multiple_arc_offers"]);
+    assert.deepEqual(twoArc.preflight.blocking[0].meta, { offers: 2, payees: `${payTo9},${payToA}` });
+    assert.match(twoArc.preflight.blocking[0].detail, new RegExp(payTo9));
+    assert.equal(twoArc.preflight.checks[5].measured, 2);
+
+    const samePayeeTwoPrices = await verdictFor(async () => challenge402([arcAccept(payToA, "100000"), arcAccept(payToA, "150000")]));
+    assert.deepEqual(samePayeeTwoPrices.preflight.blocking.map((signal) => signal.code), ["multiple_arc_offers"]);
+
+    /* The second offer may appear only in the scored probe, after the first read. */
+    let call = 0;
+    const rotating = await verdictFor(async () => {
+      call += 1;
+      return call === 1
+        ? challenge402([arcAccept(payToA, "100000")])
+        : challenge402([arcAccept(payToA, "100000"), arcAccept(payTo9, "100000")]);
+    });
+    assert.deepEqual(rotating.preflight.blocking.map((signal) => signal.code), ["multiple_arc_offers"]);
+  } finally {
+    setByoaClientForTesting(null);
+  }
+});
+
+test("a duplicate identical Arc accept, or Arc beside another network, still passes", async () => {
+  setByoaClientForTesting(fakeDb({}));
+  try {
+    const duplicate = await verdictFor(async () => challenge402([
+      arcAccept(payToA, "100000"),
+      { ...arcAccept(payToA.toUpperCase().replace("0X", "0x"), "100000"), extra: { name: "GatewayWalletBatched" } },
+    ]));
+    assertPreflightInvariants(duplicate.preflight, "duplicate");
+    assert.equal(duplicate.preflight.result, "pass");
+    assert.equal(duplicate.preflight.checks[5].measured, 1);
+
+    const mixed = await verdictFor(async () => challenge402([
+      { scheme: "exact", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: payToC, amount: "1000", maxTimeoutSeconds: 60 },
+      arcAccept(payToA, "100000"),
+    ]));
+    assertPreflightInvariants(mixed.preflight, "mixed networks");
+    assert.equal(mixed.preflight.result, "pass");
+    assert.deepEqual(mixed.preflight.offer, contractOffer, "offer is the exact Arc accept that was evaluated");
+    assert.equal(mixed.preflight.evaluatedAt, mixed.issuedAt);
+  } finally {
+    setByoaClientForTesting(null);
+  }
+});
+
+/* ---- honest references ---- */
+
+const directRowFor = (payTo: string) => ({
+  observed_pay_to: payTo, observed_price_usdc: 0.1, probed_at: "2026-11-29T00:00:00Z", candidate_id: "direct:abcdef0123456789",
+});
+
+test("payee references: missing, unreadable, and the public verdict's own observations are never agreement", async () => {
+  const live = async () => challenge402([arcAccept(payToA, "100000")]);
+  const isTrustedQuery = (filters: Filter[]) => filters.some((filter) => filter.column === "candidate_id");
+
+  // No catalogue row, no saved check, no trusted observation.
+  const log: Array<{ table: string; filters: Filter[] }> = [];
+  setByoaClientForTesting(fakeDb({}, log));
+  try {
+    const bare = await verdictFor(live, { arcIndexReference: undefined });
+    assertPreflightInvariants(bare.preflight, "no references");
+    assert.equal(bare.preflight.result, "pass");
+    assert.equal(statusOf(bare.preflight, "payto_differs_from_catalog"), "not_reported:no_catalog_reference");
+    assert.equal(statusOf(bare.preflight, "payto_differs_from_last_check"), "not_reported:no_saved_check");
+    assert(bare.preflight.notes.some((note) => note.code === "no_catalog_reference"));
+    assert(bare.preflight.notes.some((note) => note.code === "no_saved_check"));
+    const checksQuery = log.find((entry) => entry.table === "arc_offer_checks");
+    assert.deepEqual(checksQuery?.filters.find((filter) => filter.column === "live_payee"),
+      { op: "not.is", column: "live_payee", value: null }, "only checks that saw a payee are a reference");
+    const trusted = log.find((entry) => entry.table === "x402_endpoint_observations" && isTrustedQuery(entry.filters));
+    assert(trusted?.filters.some((filter) => filter.op === "not.like" && filter.value === "direct:%"));
+    assert(trusted?.filters.some((filter) => filter.column === "network" && filter.value === ARC_MAINNET_NETWORK));
+  } finally {
+    setByoaClientForTesting(null);
+  }
+
+  // The store errors.
+  setByoaClientForTesting(fakeDb({
+    arc_offer_index: () => ({ data: null, error: { code: "57014" } }),
+    arc_offer_checks: () => ({ data: null, error: { code: "57014" } }),
+  }));
+  try {
+    const down = await verdictFor(live, { arcIndexReference: undefined });
+    assert.equal(statusOf(down.preflight, "payto_differs_from_catalog"), "not_reported:reference_unavailable");
+    assert.equal(statusOf(down.preflight, "payto_differs_from_last_check"), "not_reported:reference_unavailable");
+    assert(down.preflight.notes.some((note) => note.code === "reference_unavailable"));
+  } finally {
+    setByoaClientForTesting(null);
+  }
+
+  // An observation the public verdict wrote is ignored even if the store ignores the filter.
+  setByoaClientForTesting(fakeDb({
+    arc_offer_index: () => ({ data: [{ listed_payee: payToA, listed_at: "2026-11-30T12:00:04Z" }], error: null }),
+    x402_endpoint_observations: (filters) => ({ data: isTrustedQuery(filters) ? [directRowFor(payTo9)] : [], error: null }),
+  }));
+  try {
+    const anonymous = await verdictFor(live, { arcIndexReference: undefined });
+    assert.equal(anonymous.preflight.result, "pass");
+    assert.equal(statusOf(anonymous.preflight, "payto_differs_from_catalog"), "clear");
+    assert.equal(statusOf(anonymous.preflight, "payto_differs_from_last_check"), "not_reported:no_saved_check");
+  } finally {
+    setByoaClientForTesting(null);
+  }
+
+  // A crawler observation with another payee trips the comparison.
+  setByoaClientForTesting(fakeDb({
+    x402_endpoint_observations: (filters) => ({
+      data: isTrustedQuery(filters) ? [{ ...directRowFor(payToC), candidate_id: "x402:0123456789abcdef01234567" }] : [],
+      error: null,
+    }),
+  }));
+  try {
+    const crawled = await verdictFor(live, { arcIndexReference: undefined });
+    assert.equal(crawled.preflight.result, "block");
+    const check = crawled.preflight.checks.find((entry) => entry.code === "payto_differs_from_last_check");
+    assert.equal(check?.status, "tripped");
+    assert.equal(check?.reference?.source, "x402_endpoint_observations");
+    assert.equal(check?.reference?.value, payToC);
+  } finally {
+    setByoaClientForTesting(null);
+  }
+
+  // A saved check with another payee trips it, and wins over observations.
+  setByoaClientForTesting(fakeDb({
+    arc_offer_checks: () => ({ data: [{ live_payee: payToB, live_amount: "100000", checked_at: "2026-11-30T10:00:00Z" }], error: null }),
+  }));
+  try {
+    const checked = await verdictFor(live, { arcIndexReference: undefined });
+    const check = checked.preflight.checks.find((entry) => entry.code === "payto_differs_from_last_check");
+    assert.equal(check?.status, "tripped");
+    assert.deepEqual(check?.reference, { source: "arc_offer_checks", value: payToB, observedAt: "2026-11-30T10:00:00Z" });
+  } finally {
+    setByoaClientForTesting(null);
+  }
 });
