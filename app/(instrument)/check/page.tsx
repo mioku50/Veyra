@@ -2,8 +2,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { formatUnits } from "viem";
+import { formatUtcMinute } from "@/components/instrument/format";
+import { SectionHeader } from "@/components/instrument/section-header";
 import { listArcOfferIndex } from "@/lib/discovery/arc-offer-index";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
+import { SITE_OPEN_GRAPH_IMAGE } from "@/lib/home-metadata";
 import { ARC_OPENAPI_PATH } from "@/lib/x402/trust-api/arc-mainnet";
 
 const title = "Check an Arc x402 endpoint";
@@ -14,7 +17,7 @@ export const metadata: Metadata = {
   title,
   description,
   alternates: { canonical: `${VEYRA_ORIGIN}/check` },
-  openGraph: { title, description, url: `${VEYRA_ORIGIN}/check` },
+  openGraph: { title, description, url: `${VEYRA_ORIGIN}/check`, images: [SITE_OPEN_GRAPH_IMAGE] },
 };
 
 type SearchParams = Promise<{ q?: string | string[]; page?: string | string[] }>;
@@ -26,6 +29,50 @@ function pageHref(term: string, page: number) {
   return params.size ? `/check?${params}` : "/check";
 }
 
+type LatestCheck = { checkedAt: string | null; arcChallenge: boolean | null; httpStatus: number | null; drift: string[] };
+
+/** The index may carry the latest unpaid check per listing. It is read
+ *  defensively: absent on older servers, and then the cell shows "—". */
+function readLatestCheck(item: unknown): LatestCheck | null {
+  if (typeof item !== "object" || item === null) return null;
+  const raw = (item as { latestCheck?: unknown }).latestCheck;
+  if (typeof raw !== "object" || raw === null) return null;
+  const value = raw as Record<string, unknown>;
+  return {
+    checkedAt: typeof value.checkedAt === "string" ? value.checkedAt : null,
+    arcChallenge: typeof value.arcChallenge === "boolean" ? value.arcChallenge : null,
+    httpStatus: typeof value.httpStatus === "number" ? value.httpStatus : null,
+    drift: Array.isArray(value.drift) ? value.drift.filter((code): code is string => typeof code === "string") : [],
+  };
+}
+
+function lastResult(check: LatestCheck | null): string {
+  if (!check) return "—";
+  if (check.drift.length > 0) return `differs: ${check.drift.join(", ")}`;
+  if (check.arcChallenge) return "Arc USDC 402 seen";
+  if (check.httpStatus === 402) return "402, no Arc USDC";
+  if (check.httpStatus !== null) return `HTTP ${check.httpStatus}`;
+  return "unreachable";
+}
+
+function listedPrice(amount: string) {
+  try {
+    const value = formatUnits(BigInt(amount), 6);
+    return value === "0" ? "0 / per request" : value;
+  } catch {
+    return "—";
+  }
+}
+
+function pathOf(resource: string) {
+  try {
+    const url = new URL(resource);
+    return url.pathname;
+  } catch {
+    return resource;
+  }
+}
+
 export default async function ArcOfferIndex({ searchParams }: { searchParams: SearchParams }) {
   const search = await searchParams;
   const candidate = typeof search.q === "string" ? search.q.trim().slice(0, 120) : "";
@@ -35,50 +82,101 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
   const index = await listArcOfferIndex(page, term);
 
   return (
-    <main className="mx-auto w-full max-w-4xl space-y-6 px-5 py-10 sm:px-8">
-      <header className="space-y-2">
-        <h1 className="text-3xl font-semibold tracking-tight">Check an Arc x402 endpoint</h1>
-        <p className="text-muted-foreground">{description}</p>
-        <p className="text-sm text-muted-foreground">Veyra requests the payment challenge without sending USDC.</p>
-        <Link href={ARC_OPENAPI_PATH} className="inline-block text-sm underline underline-offset-4">Trust API reference</Link>
+    <main className="ins-wrap ins-checkidx">
+      <header className="ins-page-head">
+        <p className="ins-label">§ Index — Arc Mainnet x402 listings</p>
+        <h1>Check an Arc x402 endpoint</h1>
+        <p className="ins-lede">
+          Every listing the catalogues publish for Arc Mainnet USDC. Open one to run a free preflight against its live
+          402 challenge. Veyra requests the challenge without sending USDC.
+        </p>
       </header>
 
-      <form method="get" action="/check" role="search" className="flex flex-wrap items-end gap-2">
-        <label className="min-w-0 flex-1 basis-48 text-sm">
-          Search by host or path
-          <input name="q" defaultValue={term} type="search" maxLength={120}
-            className="mt-1 block w-full rounded-md border bg-background px-3 py-2" />
-        </label>
-        <button type="submit" className="rounded-md bg-primary px-4 py-2 text-primary-foreground">Search</button>
-      </form>
+      <section className="ins-sec" aria-labelledby="index-table-heading">
+        <SectionHeader
+          n="01"
+          id="index-table-heading"
+          title={term ? <>Listings matching &ldquo;{term}&rdquo;</> : "Listings"}
+          meta={<>page {page} · listed in the last 7 days</>}
+        />
+        <form method="get" action="/check" role="search" className="ins-panel ins-search">
+          <label className="ins-f ins-f-url">
+            <span className="ins-label">Search by host or path</span>
+            <input name="q" defaultValue={term} type="search" maxLength={120} autoComplete="off" spellCheck={false} />
+          </label>
+          <div className="ins-search-run">
+            <button type="submit" className="ins-btn">
+              Search
+            </button>
+          </div>
+        </form>
 
-      {!index ? (
-        <p role="status" className="rounded-lg border p-4 text-muted-foreground">The endpoint index is temporarily unavailable.</p>
-      ) : !index.items.length ? (
-        <p role="status" className="rounded-lg border p-4 text-muted-foreground">
-          {term ? "No indexed endpoints matched your search." : "There are no endpoints on this page yet."}
-        </p>
-      ) : (
-        <ul className="divide-y rounded-lg border">
-          {index.items.map((item) => (
-            <li key={item.resource_key}>
-              <Link href={`/check/${item.resource_key}`} className="block space-y-1 rounded-md p-4 hover:bg-muted/40">
-                <span className="block break-all text-sm font-medium">{item.method} {item.resource}</span>
-                <span className="block text-sm text-muted-foreground">
-                  {formatUnits(BigInt(item.listed_amount), 6)} USDC listed · {item.last_checked_at ? "Check available" : "Awaiting first check"}
-                </span>
+        {!index ? (
+          <p role="status" className="ins-fine">
+            The endpoint index is not available right now. That says nothing about any endpoint.
+          </p>
+        ) : !index.items.length ? (
+          <p role="status" className="ins-fine">
+            {term ? "No indexed endpoints matched your search." : "There are no endpoints on this page yet."}
+          </p>
+        ) : (
+          <div className="ins-table-wrap ins-idx-table" tabIndex={0} role="region" aria-label="Arc Mainnet x402 listings">
+            <table className="ins-table">
+              <thead>
+                <tr>
+                  <th scope="col">Host and path</th>
+                  <th scope="col">Method</th>
+                  <th scope="col" className="ins-num">Listed, USDC</th>
+                  <th scope="col">Last check</th>
+                  <th scope="col">Last result</th>
+                </tr>
+              </thead>
+              <tbody>
+                {index.items.map((item) => {
+                  const latest = readLatestCheck(item);
+                  const lastChecked = formatUtcMinute(latest?.checkedAt ?? item.last_checked_at ?? null);
+                  return (
+                    <tr key={item.resource_key}>
+                      <td>
+                        <Link href={`/check/${item.resource_key}`} className="ins-link ins-row-link">
+                          <b>{item.hostname}</b>
+                          <span>{pathOf(item.resource)}</span>
+                        </Link>
+                      </td>
+                      <td>{item.method}</td>
+                      <td className="ins-num">{listedPrice(item.listed_amount)}</td>
+                      <td>{lastChecked ?? "awaiting first check"}</td>
+                      <td>{lastResult(latest)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {(page > 1 || index?.more) && (
+          <nav aria-label="Endpoint pages" className="ins-lrow">
+            {page > 1 && (
+              <Link href={pageHref(term, page - 1)} className="ins-link ins-tap">
+                ← Previous page
               </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {(page > 1 || index?.more) && (
-        <nav aria-label="Endpoint pages" className="flex flex-wrap gap-4 text-sm">
-          {page > 1 && <Link href={pageHref(term, page - 1)} className="underline underline-offset-4">Previous page</Link>}
-          {index?.more && page < 999 && <Link href={pageHref(term, page + 1)} className="underline underline-offset-4">Next page</Link>}
-        </nav>
-      )}
+            )}
+            {index?.more && page < 999 && (
+              <Link href={pageHref(term, page + 1)} className="ins-link ins-tap">
+                Next page →
+              </Link>
+            )}
+          </nav>
+        )}
+        <p className="ins-fine">
+          Listings come from public x402 catalogues. A listing is not an
+          endorsement; the checks test the payment challenge only, not delivery after payment.{" "}
+          <Link href={ARC_OPENAPI_PATH} className="ins-link">
+            Trust API reference
+          </Link>
+        </p>
+      </section>
     </main>
   );
 }

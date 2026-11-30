@@ -1,27 +1,11 @@
 "use client";
 
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CircleAllowlistCard } from "@/components/check/circle-allowlist-card";
-import { PREFLIGHT_PASS_DISCLAIMER, type VerdictPreflight } from "@/lib/x402/trust-api/preflight";
-import type { TrustApiVerdict } from "@/lib/x402/trust-api/verdict";
-
-const labels = {
-  ALLOW: "Allow",
-  ALLOW_WITH_LIMITS: "Allow with limits",
-  REQUIRE_EVALUATOR: "Requires an evaluator",
-  REVIEW_REQUIRED: "Review required",
-  DENY: "Do not proceed",
-} satisfies Record<TrustApiVerdict["decision"], string>;
-
-type LiveVerdict = Pick<
-  TrustApiVerdict,
-  "decision" | "granted" | "payTo" | "priceUsdc" | "postCallVerificationRequired" | "reasons" | "alerts" | "explanation"
-> & {
-  preflight?: VerdictPreflight;
-};
-
-type CheckResult = { verdict: LiveVerdict; budgetUsdc: number };
+import { NoAnswerPanel } from "@/components/instrument/no-answer-panel";
+import { ReadoutPanel } from "@/components/instrument/readout-panel";
+import { readVerdictView, type VerdictView } from "@/components/instrument/verdict-view";
 
 type Props = {
   resource: string;
@@ -30,140 +14,146 @@ type Props = {
   maxBudget: number;
 };
 
+type Outcome = { id: number; view: VerdictView; budgetUsdc: number };
+
+/**
+ * The live preflight for one indexed listing. It sends the listing's exact
+ * resource and method, hands the raw status and body to readVerdictView and
+ * renders the same readout as the home page: PASS or BLOCK from
+ * preflight.result, a refusal with preflight as a BLOCK, anything else as
+ * "No answer". The policy label and the prose summary are never read.
+ */
 export function LiveVerdictForm({ resource, method, listedPrice, maxBudget }: Props) {
   const budgetId = useId();
+  const hintId = useId();
+  const errorId = useId();
   const listedAmount = Number(listedPrice);
   const [budget, setBudget] = useState(
     listedAmount > maxBudget ? String(maxBudget) : listedAmount > 0 ? listedPrice : "",
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<CheckResult | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const sequence = useRef(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const outcomeId = outcome?.id ?? null;
+
+  useEffect(() => {
+    if (outcomeId === null) return;
+    headingRef.current?.focus({ preventScroll: true });
+    headingRef.current?.closest("article")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [outcomeId]);
 
   async function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
     const budgetUsdc = Number(budget);
     setError(null);
-    setResult(null);
     if (!budget.trim() || !Number.isFinite(budgetUsdc) || budgetUsdc <= 0 || budgetUsdc > maxBudget) {
       setError(`Enter a budget greater than 0 and at most ${maxBudget} USDC.`);
       return;
     }
+    setOutcome(null);
     setPending(true);
+    let status = 0;
+    let body: unknown = null;
     try {
       const response = await fetch("/api/x402/v1/verdict", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Veyra-Source": "web",
-        },
+        headers: { "Content-Type": "application/json", "X-Veyra-Source": "web" },
         body: JSON.stringify({ resource, method, budgetUsdc }),
         signal: AbortSignal.timeout(25_000),
       });
-      const body = await response.json();
-      if (!response.ok) {
-        setError(typeof body?.error?.message === "string" ? body.error.message : "The live check is unavailable.");
-        return;
+      status = response.status;
+      try {
+        body = await response.json();
+      } catch {
+        // A body that is not JSON (a platform error page, a checkpoint) is no answer.
+        status = response.ok ? 0 : response.status;
+        body = null;
       }
-      if (!Object.hasOwn(labels, body?.decision) || body.signed !== false || typeof body.granted !== "boolean"
-        || !Array.isArray(body.reasons) || !Array.isArray(body.alerts)) {
-        throw new Error("Invalid live verdict response");
-      }
-      setResult({ verdict: body as LiveVerdict, budgetUsdc });
     } catch {
-      setError("The live check is unavailable. Try again shortly.");
+      status = 0;
+      body = null;
     } finally {
       setPending(false);
     }
+    sequence.current += 1;
+    setOutcome({ id: sequence.current, view: readVerdictView(status, body), budgetUsdc });
   }
 
+  const view = outcome?.view ?? null;
+  const allowlistPayee =
+    view && view.kind === "verdict" && view.result === "pass" ? (view.offer?.payTo ?? view.payTo) : null;
+  const methodNote = `This listing is indexed as ${method}, so only ${method} was tried.`;
+
   return (
-    <section className="space-y-3 rounded-lg border p-4">
-      <h2 className="font-semibold">Free live verdict</h2>
-      <p className="text-sm text-muted-foreground">Check the current Arc USDC offer against your budget.</p>
-      <form onSubmit={check} noValidate className="flex flex-wrap items-end gap-2">
-        <div className="min-w-0 flex-1 basis-40 space-y-1 text-sm">
-          <label htmlFor={budgetId}>Budget (USDC)</label>
-          <input
-            id={budgetId}
-            type="number"
-            inputMode="decimal"
-            step="any"
-            min={0}
-            max={maxBudget}
-            value={budget}
-            onChange={(event) => setBudget(event.target.value)}
-            disabled={pending}
-            required
-            className="block w-full rounded-md border bg-background px-3 py-2"
-          />
+    <div className="ins-livecheck">
+      <form className="ins-panel ins-checkform" onSubmit={check} noValidate aria-label="Run a live preflight for this listing">
+        <div className="ins-pbar">
+          <span>Live preflight · free</span>
+          <span>{method} · eip155:5042</span>
         </div>
-        <button type="submit" disabled={pending} className="rounded-md bg-primary px-4 py-2 text-primary-foreground disabled:opacity-60">
-          {pending ? "Checking…" : "Check live offer"}
-        </button>
-      </form>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <div aria-live="polite" aria-busy={pending}>
-        {result && <VerdictResult result={result} />}
-      </div>
-    </section>
-  );
-}
-
-function VerdictResult({ result: { verdict, budgetUsdc } }: { result: CheckResult }) {
-  const priceUnknown = verdict.alerts.some((alert) => alert.code === "price_not_quoted");
-  const quotedPrice = priceUnknown ? null : verdict.priceUsdc;
-  const overBudget = quotedPrice !== null && quotedPrice > budgetUsdc;
-  const verdictLabel = labels[verdict.decision];
-  const conditionsFailed = !verdict.granted && verdict.decision !== "DENY" && verdict.decision !== "REVIEW_REQUIRED";
-  let heading = verdictLabel;
-  if (conditionsFailed) heading = "Payment conditions not met";
-  if (overBudget) heading = "Over budget";
-
-  return (
-    <div className="space-y-2 border-t pt-3 text-sm">
-      <h3 className="font-semibold">{heading}</h3>
-      {!verdict.granted && <p className="text-muted-foreground">{verdict.explanation}</p>}
-      <dl className="space-y-1">
-        {heading !== verdictLabel && <div><dt>Evidence verdict</dt><dd>{verdictLabel}</dd></div>}
-        <div><dt>Live price</dt><dd>{quotedPrice === null ? "Unavailable for the probe request" : `${quotedPrice} USDC`}</dd></div>
-        <div><dt>Payee</dt><dd className="break-all font-mono">{verdict.payTo ?? "Unavailable"}</dd></div>
-        <div><dt>Budget checked</dt><dd>{budgetUsdc} USDC</dd></div>
-      </dl>
-      {verdict.reasons.length > 0 && (
-        <ul className="list-inside list-disc text-muted-foreground">
-          {verdict.reasons.map((reason) => <li key={reason}>{reason.replaceAll("_", " ").toLowerCase()}</li>)}
-        </ul>
-      )}
-      {verdict.preflight && (
-        <div className="space-y-1.5 rounded-md border border-white/10 bg-background/50 p-3 text-xs">
-          <p className="font-medium text-foreground">
-            {verdict.preflight.result === "pass"
-              ? `Preflight: pass (${PREFLIGHT_PASS_DISCLAIMER})`
-              : `Preflight: block (${verdict.preflight.blocking.map((signal) => signal.code.replaceAll("_", " ")).join(", ")})`}
+        <div className="ins-form ins-form-live">
+          <label className="ins-f" htmlFor={budgetId}>
+            <span className="ins-label">Budget, USDC</span>
+            <input
+              id={budgetId}
+              type="text"
+              inputMode="decimal"
+              value={budget}
+              onChange={(event) => setBudget(event.target.value)}
+              disabled={pending}
+              autoComplete="off"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+            />
+            <span className="ins-f-hint" id={hintId}>
+              max {maxBudget}
+            </span>
+          </label>
+          <div className="ins-f ins-f-static">
+            <span className="ins-label">Listed price</span>
+            <span className="ins-f-value">{listedAmount > 0 ? `${listedPrice} USDC` : "0 / per request"}</span>
+            <span className="ins-f-hint">from the catalogue</span>
+          </div>
+        </div>
+        {error ? (
+          <p role="alert" id={errorId} className="ins-form-error">
+            {error}
           </p>
-          {verdict.preflight.blocking.length > 0 && (
-            <ul className="list-inside list-disc text-destructive">
-              {verdict.preflight.blocking.map((signal) => (
-                <li key={signal.code}>{signal.detail}</li>
-              ))}
-            </ul>
-          )}
-          {verdict.preflight.notes.length > 0 && (
-            <ul className="list-inside list-disc text-muted-foreground">
-              {verdict.preflight.notes.map((signal) => (
-                <li key={signal.code}>{signal.detail}</li>
-              ))}
-            </ul>
-          )}
+        ) : null}
+        <div className="ins-runrow">
+          <span className="ins-label">No payment header is sent. Nothing is signed.</span>
+          <button className="ins-btn" type="submit" disabled={pending} aria-busy={pending}>
+            {pending ? "Measuring…" : "Run preflight →"}
+          </button>
         </div>
-      )}
-      {verdict.postCallVerificationRequired && <p>Post-call verification required.</p>}
-      <p className="text-muted-foreground">Unsigned verdict. No payment sent.</p>
-      {verdict.preflight?.result === "pass" && verdict.payTo && (
-        <CircleAllowlistCard payToAddresses={[verdict.payTo]} />
-      )}
+      </form>
+      <div className="ins-outcome" aria-live="polite" aria-busy={pending}>
+        {pending ? (
+          <p className="ins-measuring ins-label" role="status">
+            Measuring… one unpaid probe, no payment header
+          </p>
+        ) : null}
+        {view && outcome ? (
+          view.kind === "no_answer" ? (
+            <NoAnswerPanel
+              view={view}
+              maxBudget={maxBudget}
+              exampleUrl={resource}
+              extra={view.code === "no_payable_challenge" ? methodNote : null}
+              headingRef={headingRef}
+            />
+          ) : (
+            <>
+              <ReadoutPanel view={view} budgetUsdc={outcome.budgetUsdc} idPrefix={`listing-${outcome.id}`} headingRef={headingRef} />
+              {view.refusal?.code === "no_payable_challenge" ? <p className="ins-legend">{methodNote}</p> : null}
+            </>
+          )
+        ) : null}
+        {allowlistPayee ? <CircleAllowlistCard payToAddresses={[allowlistPayee]} /> : null}
+      </div>
     </div>
   );
 }
