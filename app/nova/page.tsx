@@ -4,11 +4,10 @@
  */
 
 import type { Metadata } from "next";
-import { BRAND_TITLE } from "@/lib/brand";
 import { NovaClient } from "./nova-client";
 
 export const metadata: Metadata = {
-  title: `Nova — ${BRAND_TITLE}`,
+  title: "Nova, your monitoring agent on Arc",
   description: "Your personal monitoring agent on Arc that watches sources daily and asks before spending.",
 };
 
