@@ -26,10 +26,10 @@ try {
    * index stats upfront, while Nova onboarding and briefs live on /nova. */
   await page.goto(`${baseUrl()}/`, { waitUntil: "load" });
   await page.getByRole("heading", { name: "Check any x402 endpoint before your agent pays." }).waitFor();
-  await page.getByLabel("Paste an x402 URL").waitFor();
+  await page.getByLabel("Target URL").waitFor();
   await page.getByLabel("Method").waitFor();
-  await page.getByRole("button", { name: "Check endpoint", exact: true }).waitFor();
-  await page.getByRole("heading", { name: "Connect to your agent" }).waitFor();
+  await page.getByRole("button", { name: "Run preflight →", exact: true }).waitFor();
+  await page.getByRole("tab", { name: "MCP", exact: true }).waitFor();
   await page.locator('a[href="/check"]').first().waitFor();
   await page.locator('a[href="/nova"]').first().waitFor();
 
@@ -114,7 +114,7 @@ try {
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(viewport);
-    for (const path of ["/", "/state", "/nova", "/executions", "/agent-runner", "/workflows", "/results", "/proofs", "/console"]) {
+    for (const path of ["/", "/check", "/state", "/developers", "/nova", "/executions", "/agent-runner", "/workflows", "/results", "/proofs", "/console"]) {
       await noHorizontalOverflow(page, path);
     }
   }
@@ -137,8 +137,10 @@ try {
   /* Narrow screens keep the drawer, and it carries the same four public links
      the top bar does -- so the navigation is never smaller than the product,
      only differently shaped. */
+  /* The public Instrument pages use their own <details> menu; the drawer
+     belongs to the legacy shell, so it is exercised from /nova. */
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${baseUrl()}/`, { waitUntil: "load" });
+  await page.goto(`${baseUrl()}/nova`, { waitUntil: "load" });
   await page.getByRole("button", { name: "Open navigation" }).click();
   const mobileSidebar = page.locator('[data-testid="mobile-sidebar"]');
   assert.equal(await mobileSidebar.isVisible(), true);
