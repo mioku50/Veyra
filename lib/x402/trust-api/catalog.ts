@@ -10,8 +10,35 @@ import { arcTrustApiOpenApi } from "./arc-openapi.ts";
 import { buildTrustApiRequirements, type TrustApiRail, type TrustApiRequirement } from "./seller.ts";
 import { TRUST_API_PRICING } from "./pricing.ts";
 
-/** Last date pricing, payment terms, or endpoint schemas changed. */
-export const TRUST_API_CATALOG_UPDATED_AT = "2026-11-24T00:00:00.000Z";
+/**
+ * Last date pricing, payment terms, or endpoint schemas changed.
+ *
+ * Bumped together with TRUST_API_CATALOG_CONTENT_SHA256. The hash covers what
+ * the date vouches for (see catalogContentForHash), and
+ * scripts/arc-trust-api-tests.mts recomputes it, so a change to a price, an
+ * accept or a published schema fails the test until both are updated.
+ */
+export const TRUST_API_CATALOG_UPDATED_AT = "2026-11-30T00:00:00.000Z";
+
+/** SHA-256 of the canonical JSON of catalogContentForHash(catalog). */
+export const TRUST_API_CATALOG_CONTENT_SHA256 = "83b3ec1ac20b5d43e858e2151cd065ca1d2fb8673634f94f08f97efac5f00e4c";
+
+/**
+ * The part of the catalogue that lastUpdated vouches for: per item its path,
+ * method, price, payment terms and published schemas. Not the origin, which
+ * changes per deployment, and not lastUpdated itself.
+ */
+export function catalogContentForHash(catalog: Awaited<ReturnType<typeof buildTrustApiCatalog>>) {
+  return catalog.items.map((item) => ({
+    path: item.metadata.path,
+    method: item.metadata.method,
+    priceUsdc: item.metadata.priceUsdc,
+    description: item.metadata.description,
+    accepts: item.accepts,
+    input: item.metadata.input ?? null,
+    output: item.metadata.output ?? null,
+  }));
+}
 
 /**
  * Veyra published in the same shape as the catalog it polices.

@@ -6,7 +6,13 @@ import { ARC_OPENAPI_PATH, ARC_TRUST_API, VEYRA_ARC_PAY_TO } from "../lib/x402/t
 import { arcTrustApiOpenApi } from "../lib/x402/trust-api/arc-openapi.ts";
 import { answerHistory, checkHistoryRequest, checkSelectRequest, historyPaymentOption } from "../lib/x402/trust-api/answers.ts";
 import type { EndpointObservationRow } from "../lib/x402/trust-api/observations.ts";
-import { buildTrustApiCatalog, TRUST_API_CATALOG_UPDATED_AT } from "../lib/x402/trust-api/catalog.ts";
+import {
+  buildTrustApiCatalog,
+  catalogContentForHash,
+  TRUST_API_CATALOG_CONTENT_SHA256,
+  TRUST_API_CATALOG_UPDATED_AT,
+} from "../lib/x402/trust-api/catalog.ts";
+import { createHash } from "node:crypto";
 import { trustApiError } from "../lib/x402/trust-api/http.ts";
 import { TrustApiError } from "../lib/x402/trust-api/resource.ts";
 import { requirementsFromKinds, withTrustApiChallenge, withTrustApiPayment, type SupportedKind } from "../lib/x402/trust-api/seller.ts";
@@ -360,6 +366,19 @@ for (const product of ["history", "select"] as const) {
       assert.ok("x-payment-info" in (pathEntry[methodKey] as Record<string, unknown>));
     }
   }
+
+  /* lastUpdated is a promise about the content: recomputed here, so a price,
+     accept or schema change cannot ship under the old date. */
+  const canonical = (value: unknown): unknown => Array.isArray(value)
+    ? value.map(canonical)
+    : value && typeof value === "object"
+      ? Object.fromEntries(Object.keys(value as object).sort().map((key) => [key, canonical((value as Record<string, unknown>)[key])]))
+      : value;
+  const contentHash = createHash("sha256").update(JSON.stringify(canonical(catalogContentForHash(catalog)))).digest("hex");
+  assert.equal(contentHash, TRUST_API_CATALOG_CONTENT_SHA256,
+    `The catalogue content changed: update TRUST_API_CATALOG_UPDATED_AT and the hash together (new hash ${contentHash}).`);
+  assert.ok(Date.parse(TRUST_API_CATALOG_UPDATED_AT) <= Date.now(), "lastUpdated is not in the future");
+  assert.match(TRUST_API_CATALOG_UPDATED_AT, /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
 
   const verdictRouteSource = readFileSync(new URL("../app/api/x402/v1/verdict/route.ts", import.meta.url), "utf8");
   assert.ok(!verdictRouteSource.includes("/api/x402/v1/clearance"));
