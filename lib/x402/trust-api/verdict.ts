@@ -659,7 +659,8 @@ export async function computeTrustApiVerdict(input: {
   const explanation = granted
     ? `${candidate.origin} answers a conformant challenge at integrity ${probe.integrityScore}/100, `
       + `with ${summary.observations} observation(s) on record and ${Math.round(coverage.coverage * 100)}% evidence coverage. `
-      + `${BRAND.name} would pay up to ${maxExposureUsdc.toFixed(6)} USDC here.`
+      + `The quote is within your budget; exposure at this quote is at most ${maxExposureUsdc.toFixed(6)} USDC. `
+      + `${BRAND.name} does not pay: your own x402 client does, under your own rules.`
     : alerts.find((alert) => alert.severity === "critical")?.detail
       ?? (priceUnknown
         ? "The empty probe returned a zero quote. Check the actual request for its price before paying."
