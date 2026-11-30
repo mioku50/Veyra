@@ -1,5 +1,6 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import { isAddress, zeroAddress } from "viem";
+import { BRAND } from "../../brand.ts";
 import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.ts";
 
 /** Every condition a preflight evaluates, in the fixed order `checks` uses. */
@@ -469,7 +470,7 @@ export function buildVerdictPreflight(input: BuildPreflightInput): VerdictPrefli
   if (unavailable.length > 0) {
     notes.push({
       code: "reference_unavailable",
-      detail: `Veyra could not read its ${unavailable.join(" or ")} reference for this endpoint, so that payee comparison was not made.`,
+      detail: `${BRAND.name} could not read its ${unavailable.join(" or ")} reference for this endpoint, so that payee comparison was not made.`,
     });
   }
   if (!stageFailed && priceUnknown) {
