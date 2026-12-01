@@ -31,7 +31,7 @@ And after a pass, when the seller's live `402` does not hold what Veyra evaluate
 
 When Veyra was quoted `0` for its empty probe (per-request pricing), an Arc accept from the same payee is released only if every amount it states is within your `budgetUsdc`.
 
-The tests feed the rebuilt `402` to the stock `@x402/core` 2.6.0 client, offline. For the x402 v2 header, its decoder reads the rebuilt header, its default selector picks the Arc accept, and `@x402/evm` signs the payment with a throwaway key. For an x402 v1 body, `@x402/core` parses the rebuilt body and selects the Arc accept, but `@x402/evm` 2.6.0 has no v1 signer for Arc mainnet, so no stock v1 client can pay on Arc, guarded or not.
+The tests feed the rebuilt `402` to the stock `@x402/core` 2.6.0 client, offline. For the x402 v2 header, its decoder reads the rebuilt header, its default selector picks the Arc accept, and `@x402/evm` signs the payment with a throwaway key. For an x402 v1 body, `@x402/core` parses the rebuilt body and selects the Arc accept, but `@x402/evm` 2.6.0 has no v1 signer for Arc mainnet, so no stock v1 client can pay on Arc, guarded or not. Veyra's verdict therefore blocks a `402` that a client reads as anything but x402 v2 (`arc_mainnet_usdc_missing`), and the guard throws `VeyraBlockedError` for it.
 
 ## Reading the checks
 
