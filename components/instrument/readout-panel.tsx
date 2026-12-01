@@ -6,6 +6,7 @@
 import type { Ref } from "react";
 import { Breakable } from "./breakable";
 import { Fold } from "./fold";
+import { NotesLink } from "./notes-link";
 import { formatUsdc6, formatUtcClock, formatUtcSecond, shortHex } from "./format";
 import {
   LEGACY_EXAMPLE_NOTE,
@@ -257,9 +258,7 @@ export function MeasurementList({ rows, notesId }: { rows: MeasurementRow[]; not
                     {row.linksNotes ? (
                       <>
                         {row.measuredSub.replace(/, see notes$/, ", ")}
-                        <a className="ins-link" href={`#${notesId}`}>
-                          see notes
-                        </a>
+                        <NotesLink notesId={notesId} />
                       </>
                     ) : (
                       row.measuredSub

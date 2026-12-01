@@ -314,6 +314,9 @@ const RESULT_TEXT: Record<MeasurementTone, string> = {
 
 const DASH = "—";
 
+/** The notes about what a challenge declares (schemas and documentation). */
+const METADATA_NOTE_CODES = new Set(["missing_input_schema", "missing_output_schema", "provider_undocumented"]);
+
 /**
  * The six labelled rows: field · measured live · compared with · result.
  * `requestedMethod` is what the form asked with ("" for Auto), when known.
@@ -350,7 +353,9 @@ export function measurementRows(
     result: RESULT_TEXT[reachTone],
   };
 
-  const gaps = view.notes.length;
+  /* Only the notes about what the challenge declares; payee and price notes
+     are counted on the Notes fold, not under the challenge. */
+  const gaps = view.notes.filter((note) => METADATA_NOTE_CODES.has(note.code)).length;
   const challenge: MeasurementRow = {
     key: "challenge",
     field: "402 challenge",
@@ -361,7 +366,7 @@ export function measurementRows(
         : challengeCheck?.measured != null ? String(challengeCheck.measured) : DASH,
     measuredSub: [
       probe?.integrityScore != null ? `integrity ${probe.integrityScore}/100` : null,
-      gaps > 0 ? `${gaps} ${gaps === 1 ? "note" : "notes"}, see notes` : null,
+      gaps > 0 ? `${gaps} metadata ${gaps === 1 ? "gap" : "gaps"}, see notes` : null,
     ].filter(Boolean).join(" · ") || null,
     compared: "Must be a valid x402 offer",
     comparedSub: null,
@@ -438,12 +443,17 @@ export function measurementRows(
   return [reachability, challenge, networkRow, priceRow, payeeRow, method];
 }
 
-/** The evidence count with its window and its time: the endpoint's
- *  observations on record (no time window) as of the readout's issue time. */
+/** The API counts the latest stored observations up to this many, plus the
+ *  live probe (ENDPOINT_HISTORY_LIMIT in lib/x402/trust-api/observations.ts). */
+export const OBSERVATIONS_COUNT_LIMIT = 200;
+
+/** The evidence count as of the readout's issue time. A count above the limit
+ *  means the stored history was cut at it, so it reads "200+". */
 export function observationsLine(count: number | null, issued: string | null): string {
   const asOf = issued ? ` · as of ${issued}` : "";
   if (count === null) return `observations not reported${asOf}`;
-  return `${count} ${count === 1 ? "observation" : "observations"} on record · all time${asOf}`;
+  if (count > OBSERVATIONS_COUNT_LIMIT) return `${OBSERVATIONS_COUNT_LIMIT}+ observations on record${asOf}`;
+  return `${count} ${count === 1 ? "observation" : "observations"} on record${asOf}`;
 }
 
 /** "missing_input_schema" → "input schema missing" style labels for evidence dimensions. */

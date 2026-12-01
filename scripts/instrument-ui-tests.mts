@@ -45,6 +45,7 @@ import {
   REASON_DETAIL,
   REASON_LABEL,
   NOTE_DETAIL,
+  OBSERVATIONS_COUNT_LIMIT,
   SOURCE_DETAIL,
   STATUS_DETAIL,
   TRIPPED_SENTENCE,
@@ -931,9 +932,32 @@ assert.equal(payeeDataLine(noHosts)?.text,
 assert(snippet("npm").endsWith("// Your x402 client still signs, under your own rules."), "the npm snippet promises no review step");
 assert(!/review and sign/i.test(snippet("npm")));
 assert(homePage.includes("hostnames, not operators") && !homePage.includes("sellers by hostname"));
-assert.equal(observationsLine(17, "30 Nov 2026 17:13:30 UTC"), "17 observations on record · all time · as of 30 Nov 2026 17:13:30 UTC");
-assert.equal(observationsLine(1, null), "1 observation on record · all time");
+// The 402-challenge row counts the notes about what the challenge declares,
+// not payee or price notes (those stay on the Notes fold).
+const gapRow = (codes: string[]) => {
+  const body = structuredClone(contractPassBody);
+  body.preflight.notes = codes.map((code) => ({ code, detail: code }));
+  return measurementRows(asReadout(readVerdictView(200, body)), 1).find((row) => row.key === "challenge")!;
+};
+assert.equal(gapRow(["no_saved_check"]).measuredSub, "integrity 75/100");
+assert.equal(gapRow(["no_saved_check"]).linksNotes, false);
+assert.equal(gapRow(["missing_output_schema", "no_saved_check", "price_not_quoted"]).measuredSub, "integrity 75/100 · 1 metadata gap, see notes");
+assert.equal(gapRow(["missing_input_schema", "missing_output_schema", "provider_undocumented"]).measuredSub, "integrity 75/100 · 3 metadata gaps, see notes");
+// "see notes" opens the fold it points to: below 760px the folds start closed.
+assert(readoutSource.includes("<NotesLink notesId={notesId} />"));
+const notesLink = read("components/instrument/notes-link.tsx");
+assert(notesLink.includes("fold.open = true") && notesLink.includes('querySelector("summary")?.focus()'));
+
+// The API counts at most the latest 200 stored observations plus the live
+// probe, so the count is not "all time", and above 200 it is a floor.
+assert.equal(observationsLine(17, "30 Nov 2026 17:13:30 UTC"), "17 observations on record · as of 30 Nov 2026 17:13:30 UTC");
+assert.equal(observationsLine(1, null), "1 observation on record");
+assert.equal(observationsLine(200, null), "200 observations on record");
+assert.equal(observationsLine(201, "30 Nov 2026 17:13:30 UTC"), "200+ observations on record · as of 30 Nov 2026 17:13:30 UTC");
 assert.equal(observationsLine(null, "30 Nov 2026 17:13:30 UTC"), "observations not reported · as of 30 Nov 2026 17:13:30 UTC");
+assert.equal(String(OBSERVATIONS_COUNT_LIMIT), /export const ENDPOINT_HISTORY_LIMIT = (\d+);/.exec(read("lib/x402/trust-api/observations.ts"))?.[1],
+  "the readout's cap is the API's history limit");
+assert(!/all time/i.test(read("components/instrument/plain-language.ts")), "no count claims an all-time window");
 assert.equal((readoutSource.match(/observationsLine\(/g) ?? []).length, 2, "the Evidence fold and its bar both give the window and time");
 
 // Heading outline (ux#3): h1, then an h2 for the integrations and one above a live readout.

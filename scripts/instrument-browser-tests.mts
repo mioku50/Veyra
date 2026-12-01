@@ -29,6 +29,7 @@
      holds only that method, and the table says it scrolls on a phone;
    - a live BLOCK and a 422 refusal: the stamp's tally stays one line inside
      its cell, beside the stamp;
+   - on a phone, "see notes" opens the closed Notes fold and focuses it;
    - the listing 404 offers the index search. */
 
 import assert from "node:assert/strict";
@@ -75,7 +76,10 @@ function mockPass() {
     preflight: {
       result: "pass",
       blocking: [],
-      notes: [{ code: "no_saved_check", detail: "No saved check of this endpoint has a live payee to compare with." }],
+      notes: [
+        { code: "missing_output_schema", detail: "Challenge and catalog do not declare an output schema." },
+        { code: "no_saved_check", detail: "No saved check of this endpoint has a live payee to compare with." },
+      ],
       checks: [
         clear("endpoint_unreachable", { measured: "HTTP 402 in 265 ms" }),
         clear("no_402_response", { measured: 402 }),
@@ -622,6 +626,31 @@ try {
     await context.close();
   }
   summary.push("BLOCK and 422 refusal readouts at 1440 and 390px: \"1 / 9\" stays one line inside the tally cell, beside the stamp");
+
+  /* On a phone the folds start closed: "see notes" opens the Notes fold. */
+  {
+    const { context, page, requests } = await open(browser, { width: 390, height: 844, scheme: "light" });
+    await load(page, "/");
+    await page.getByLabel("Target URL").fill(EXAMPLE_RESOURCE);
+    await page.getByRole("button", { name: "Run preflight →", exact: true }).click();
+    await page.getByRole("heading", { name: "No concrete reason not to pay.", exact: true }).waitFor();
+    const live = page.locator(".ins-live-readout");
+    const notes = live.locator("details.ins-fold").filter({ has: page.locator("summary", { hasText: "Notes" }) });
+    assert.equal(await notes.evaluate((node) => (node as HTMLDetailsElement).open), false, "the Notes fold starts closed on a phone");
+    await live.getByRole("link", { name: "see notes", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.tagName === "SUMMARY");
+    const after = await notes.evaluate((node) => ({
+      open: (node as HTMLDetailsElement).open,
+      focused: node.querySelector("summary") === document.activeElement,
+      hash: window.location.hash,
+    }));
+    assert(after.open, "see notes opens the Notes fold");
+    assert(after.focused, "focus moves to the Notes summary");
+    assert.equal(after.hash, `#${await notes.getAttribute("id")}`);
+    assert.deepEqual(requests.blocked, []);
+    await context.close();
+  }
+  summary.push('390px: "see notes" opens the closed Notes fold and focuses its summary');
 
   /* The listing 404 points to the index search. */
   {
