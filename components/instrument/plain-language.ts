@@ -64,7 +64,8 @@ export const PREFLIGHT_MEANING = PREFLIGHT_MEANING_SENTENCE;
 /**
  * What a check sends, without a count: a verdict makes several unpaid
  * requests with no payment header (usually one to read the 402 and one scored
- * probe, and Auto-detect tries GET and POST), so the copy never says "one".
+ * probe, and Auto-detect tries the other method when the first finds no Arc
+ * offer), so the copy never says "one".
  */
 export const MEASURING_LINE = "Measuring… unpaid requests, no payment header";
 
@@ -106,7 +107,8 @@ export const REASON_LABEL: Record<string, string> = {
   no_catalog_reference: "no catalogue payee to compare with",
   no_saved_check: "no saved check to compare with",
   reference_unavailable: "reference lookup failed",
-  precondition_failed: "an earlier condition tripped",
+  // No order: a refusal can trip a later condition and leave an earlier one unmeasured.
+  precondition_failed: "the check stopped at another condition",
   price_unknown: "price quoted per request",
   not_applicable: "not applicable",
   [LEGACY_NOT_REPORTED]: "not reported by the API",
@@ -118,7 +120,7 @@ export const REASON_DETAIL: Record<string, string> = {
   no_catalog_reference: "The endpoint has no catalogue listing with a payee, so the live payee was not compared with one.",
   no_saved_check: `No saved ${BRAND.name} check of the endpoint (arc_offer_checks) has a live payee to compare with.`,
   reference_unavailable: "The catalogue or saved-check lookup failed or timed out, so that payee comparison was not made.",
-  precondition_failed: "An earlier condition tripped, so this one could not be measured.",
+  precondition_failed: "Another condition tripped, so this one was not measured.",
   price_unknown: "The empty probe was quoted 0: the endpoint prices each request, so the budget was not compared.",
   not_applicable: "The condition does not apply to this answer's scope (a testnet clearance, not Arc Mainnet).",
 } satisfies Record<PreflightNotReportedReason, string>;
@@ -244,7 +246,7 @@ export function verdictSentences(view: ReadoutView): string[] {
   if (view.result === "block") {
     const sentences = trippedCodes(view).map((code) => TRIPPED_SENTENCE[code] ?? `Block condition ${code} tripped.`);
     if (view.refusal) {
-      sentences.push(`${BRAND.name} answered HTTP ${view.httpStatus} with ${view.refusal.code}; the conditions after the first one that tripped were not measured.`);
+      sentences.push(`${BRAND.name} answered HTTP ${view.httpStatus} with ${view.refusal.code}; conditions marked not reported were not measured.`);
     }
     if (sentences.length === 0) sentences.push("The API returned BLOCK.");
     sentences.push("Your agent should stop before signing.");
@@ -312,8 +314,15 @@ const RESULT_TEXT: Record<MeasurementTone, string> = {
 
 const DASH = "—";
 
-/** The six labelled rows: field · measured live · compared with · result. */
-export function measurementRows(view: ReadoutView, budgetUsdc: number | null): MeasurementRow[] {
+/**
+ * The six labelled rows: field · measured live · compared with · result.
+ * `requestedMethod` is what the form asked with ("" for Auto), when known.
+ */
+export function measurementRows(
+  view: ReadoutView,
+  budgetUsdc: number | null,
+  requestedMethod: "" | "GET" | "POST" | null = null,
+): MeasurementRow[] {
   const probe = view.probe;
   const offer = view.offer;
   const reachTone: MeasurementTone = rowStatus(view, ["endpoint_unreachable", "no_402_response"]);
@@ -413,13 +422,15 @@ export function measurementRows(view: ReadoutView, budgetUsdc: number | null): M
     result: payee === "differs" ? "✕ differs" : payee === "same" ? "✓ same" : "○ none reported",
   };
 
+  /* A refusal names one method, but on Auto the other one may have been
+     tried as well, before or after it. */
   const method: MeasurementRow = {
     key: "method",
     field: "Method",
     measured: view.method ?? DASH,
     measuredSub: null,
-    compared: "Method used for the probe",
-    comparedSub: null,
+    compared: view.kind === "refusal" ? "Method named in the refusal" : "Method used for the probe",
+    comparedSub: view.kind === "refusal" && requestedMethod === "" ? AUTO_REFUSAL_METHOD_NOTE : null,
     tone: "info",
     result: RESULT_TEXT.info,
   };
@@ -507,9 +518,13 @@ export function friendlyVerdictError(
  *  a phone; the hint under it says what Auto does. */
 export const METHOD_AUTO_LABEL = "Auto";
 
+/** Auto tries the catalogued method (or POST), and the other one only when
+ *  that finds no Arc offer: not always both. */
 export function methodHint(method: "" | "GET" | "POST"): string {
-  return method === "" ? "tries GET and POST" : `${method} only`;
+  return method === "" ? "GET/POST as needed" : `${method} only`;
 }
+
+export const AUTO_REFUSAL_METHOD_NOTE = "Auto may have tried both GET and POST";
 
 /** Run pressed with an empty URL field: a prompt that offers the example. The
  *  example only fills the field; the visitor still presses Run. */

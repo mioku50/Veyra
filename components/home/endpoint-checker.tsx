@@ -88,7 +88,8 @@ function clientUrlError(value: string, maxBudget: number): string | null {
 }
 
 /**
- * The free check form: target URL, method (Auto tries both), budget. It
+ * The free check form: target URL, method (Auto tries the other method when
+ * the first finds no Arc offer), budget. It
  * POSTs to /api/x402/v1/verdict and hands the raw status and body to
  * readVerdictView; nothing here reads the policy label or the prose.
  *
@@ -390,7 +391,13 @@ function OutcomeBody({
   }
   return (
     <>
-      <ReadoutPanel view={view} budgetUsdc={outcome.budgetUsdc} idPrefix={`live-${outcome.id}`} headingRef={headingRef} />
+      <ReadoutPanel
+        view={view}
+        budgetUsdc={outcome.budgetUsdc}
+        idPrefix={`live-${outcome.id}`}
+        headingRef={headingRef}
+        requestedMethod={outcome.method}
+      />
       {view.refusal?.code === "no_payable_challenge" ? (
         <p className="ins-legend">{noPayableChallengeAdvice(outcome.method)}</p>
       ) : null}

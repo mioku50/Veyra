@@ -70,12 +70,12 @@ const PREFLIGHT_FIELDS: Array<[string, string]> = [
 const BESIDE_PREFLIGHT: Array<[string, string]> = [
   ["resource", "The identity the answer is filed under: the URL normalized, without a trailing slash and with the query sorted."],
   ["probedUrl", "The URL that was requested: as you gave it, trailing slash and query kept."],
-  ["method", "The method that was checked. Without one in the request, GET and POST are tried."],
+  ["method", "The method that was checked. Without one in the request, the catalogued method (or POST) is tried first, and the other only if that finds no Arc offer."],
   ["granted, decision, alerts", "Legacy fields kept for older clients. They are not authoritative and can disagree with preflight: the answer is preflight.result."],
 ];
 
 const REFUSALS: Array<[string, string, string]> = [
-  ["422", "no_payable_challenge, arc_mainnet_not_offered, arc_quote_unavailable", "{error, resource, probedUrl, method, preflight}. preflight.result is block, offer is null, notes is empty, and every condition after the one that tripped is not_reported (precondition_failed). Do not pay."],
+  ["422", "no_payable_challenge, arc_mainnet_not_offered, arc_quote_unavailable", "{error, resource, probedUrl, method, preflight}. preflight.result is block, offer is null, notes is empty, and conditions that could not be measured are not_reported (precondition_failed). Do not pay."],
   ["502", "endpoint_unreachable", `The same body: endpoint_unreachable tripped, the rest not_reported. ${BRAND.name} could not reach the seller; that is a block, not ${BRAND.name} being unavailable. Do not pay.`],
   ["400", "resource_required, resource_not_a_url, resource_scheme_unsupported, resource_credentials_unsupported, method_unsupported, budget_invalid, body_invalid", "{error} only, no preflight: fix the input. Not a verdict."],
   ["429", "rate_limited", "{error} only, no preflight: retry later. Not a verdict."],
@@ -176,8 +176,9 @@ export default function DevelopersPage() {
           <div className="ins-prose">
             <p>{rest.body}</p>
             <p>
-              Body: <code>resource</code> (https URL, required), <code>method</code> (GET or POST, optional; both are
-              tried when omitted) and <code>budgetUsdc</code> (optional). Endpoint: <code>{VERDICT_URL}</code>.
+              Body: <code>resource</code> (https URL, required), <code>method</code> (GET or POST, optional; without
+              it, the catalogued method or POST is tried first, and the other only if that finds no Arc offer) and{" "}
+              <code>budgetUsdc</code> (optional). Endpoint: <code>{VERDICT_URL}</code>.
             </p>
           </div>
           <CodeBlock code={rest.code} language={rest.language} label="REST curl example" />

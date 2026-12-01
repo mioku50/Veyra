@@ -539,7 +539,19 @@ assert.equal(refusal.method, "POST");
 assert.equal(refusal.evaluatedAt, "2026-11-30T17:20:00.000Z");
 assert.equal(headline(refusal), "Do not pay.");
 assert(verdictSentences(refusal).includes(TRIPPED_SENTENCE.arc_mainnet_usdc_missing));
-assert.equal(reasonLabel("precondition_failed"), "an earlier condition tripped");
+// Order-free: a refusal can trip a later condition and leave an earlier one unmeasured (critical_failure here).
+assert.equal(reasonLabel("precondition_failed"), "the check stopped at another condition");
+assert.equal(REASON_DETAIL.precondition_failed, "Another condition tripped, so this one was not measured.");
+assert(verdictSentences(refusal).includes("Veyra answered HTTP 422 with arc_mainnet_not_offered; conditions marked not reported were not measured."));
+for (const line of [...verdictSentences(refusal), ...Object.values(REASON_LABEL), ...Object.values(REASON_DETAIL)]) {
+  assert(!/\b(earlier|after the first)\b/i.test(line), `no order is claimed: ${line}`);
+}
+// The method row of a refusal: under Auto the other method may have been tried too.
+const refusalMethod = (requested: "" | "GET" | "POST" | null) => measurementRows(refusal, 1, requested).find((row) => row.key === "method");
+assert.equal(refusalMethod("")?.compared, "Method named in the refusal");
+assert.equal(refusalMethod("")?.comparedSub, "Auto may have tried both GET and POST");
+assert.equal(refusalMethod("POST")?.comparedSub, null);
+assert.equal(measurementRows(contractPass, 1, "").find((row) => row.key === "method")?.compared, "Method used for the probe");
 assert.equal(measurementRows(refusal, 1).find((row) => row.key === "payee")?.measured, "—");
 assert.equal(measurementRows(refusal, 1).find((row) => row.key === "price")?.measured, "—", "a refusal has no price");
 assert.equal(measurementRows(refusal, 1).find((row) => row.key === "reachability")?.measured, "HTTP 402");
@@ -648,7 +660,7 @@ assert(checkerSource.includes('"/api/x402/v1/verdict"') && checkerSource.include
 // half-width cell on a phone; the hint under the select says what it does.
 assert(checkerSource.includes('<option value="">{METHOD_AUTO_LABEL}</option>'), "method auto-detect is the default");
 assert.equal(METHOD_AUTO_LABEL, "Auto");
-assert.equal(methodHint(""), "tries GET and POST");
+assert.equal(methodHint(""), "GET/POST as needed", "Auto tries the other method only when needed");
 assert.equal(methodHint("GET"), "GET only");
 assert(checkerSource.includes("aria-describedby={methodHintId}"), "the method hint describes the select");
 assert(checkerSource.includes("parsed.username || parsed.password"), "URL credentials never leave the browser");
@@ -857,7 +869,7 @@ for (const file of UI_COPY_FILES) {
 
 // No count of requests for a verdict (copy#1): it makes several unpaid
 // requests, usually one to read the 402 and one scored probe, and Auto-detect
-// tries GET and POST. (An index check on /state is one request, and says so.)
+// may try both GET and POST. (An index check on /state is one request, and says so.)
 for (const file of UI_COPY_FILES) {
   const source = readFileSync(file, "utf8");
   for (const phrase of [/one unpaid probe/i, /\b1 unpaid\b/i, /reads the (live )?(HTTP )?402( challenge)? once/i, /One request, no payment/i]) {
@@ -891,7 +903,7 @@ const samePrecondition = asReadout(readVerdictView(200, legacyBody({
   checks: contractChecks(clear("over_budget")).map((check) => check.code.startsWith("payto_")
     ? { code: check.code, status: "not_reported", reason: "precondition_failed" } : check),
 })));
-assert.equal(payeeSentence(samePrecondition), "No payee comparison was made on this check (an earlier condition tripped).",
+assert.equal(payeeSentence(samePrecondition), "No payee comparison was made on this check (the check stopped at another condition).",
   "one reason shared by both payee checks is said once");
 assert.equal(payeeSentence(contractPass), "The payee matches the catalogue listing.");
 
@@ -1113,6 +1125,12 @@ assert(!/const REFERENCE_SOURCES = \[/.test(developersPage), "no local copy of t
 assert(developersPage.includes("TRUST_API_VERDICT_TTL_SECONDS / 60"), "the expiry comes from the API's TTL");
 assert(developersPage.includes("{error, resource, probedUrl, method, preflight}"), "the refusal body names every field http.ts sends");
 assert(developersPage.includes("offer is null, notes is empty"), "a refusal preflight has no offer and no notes");
+assert(developersPage.includes("conditions that could not be measured are not_reported (precondition_failed)")
+  && !developersPage.includes("every condition after the one that tripped"), "the 422 row claims no order");
+assert(developersPage.includes("the catalogued method (or POST) is tried first, and the other only if that finds no Arc offer")
+  && !developersPage.includes("GET and POST are tried") && !developersPage.includes("both are"), "/developers says when Auto tries the other method");
+assert(readoutSource.includes("measurementRows(view, budget, requestedMethod)") && checkerSource.includes("requestedMethod={outcome.method}"),
+  "the live readout knows when the form asked with Auto");
 assert(developersPage.includes('["probedUrl", "The URL that was requested'), "probedUrl is explained next to resource");
 assert(/\{CONTRACT_BLOCKING_CODES\.length\} conditions today/.test(developersPage), "the count of conditions is derived");
 

@@ -40,6 +40,8 @@ type ReadoutPanelProps = {
   idPrefix?: string;
   /** Rendered after a live check: the heading takes focus. */
   headingRef?: Ref<HTMLHeadingElement>;
+  /** The method the form asked with ("" for Auto), when the readout follows a form. */
+  requestedMethod?: "" | "GET" | "POST" | null;
 };
 
 /**
@@ -49,10 +51,18 @@ type ReadoutPanelProps = {
  * through ReadoutView; the policy label and the prose summary are not part
  * of the view at all.
  */
-export function ReadoutPanel({ view, budgetUsdc, isExample = false, capturedAt = null, idPrefix = "readout", headingRef }: ReadoutPanelProps) {
+export function ReadoutPanel({
+  view,
+  budgetUsdc,
+  isExample = false,
+  capturedAt = null,
+  idPrefix = "readout",
+  headingRef,
+  requestedMethod = null,
+}: ReadoutPanelProps) {
   const budget = view.budgetUsdc ?? budgetUsdc;
   const target = targetLine(view);
-  const rows = measurementRows(view, budget);
+  const rows = measurementRows(view, budget, requestedMethod);
   const tripped = trippedCodes(view);
   const issued = formatUtcSecond(view.issuedAt ?? view.evaluatedAt);
   const expiry = formatUtcClock(view.expiresAt);
