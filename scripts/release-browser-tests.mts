@@ -279,6 +279,11 @@ try {
   await execute("scripts/branding-tests.mts");
   await execute("scripts/verify-public-ui-cleanliness.mts");
   await execute("scripts/navigation-compatibility-tests.mts", "--check-receipts");
+  // The Instrument pages in a browser: focus rings (paper and faceplate),
+  // 44px targets, heading outline, the phone layout of the check form, the
+  // empty URL field and the /check method select. GET only; the verdict is
+  // answered by page.route inside the script.
+  await execute("scripts/instrument-browser-tests.mts");
   for (const [path, contentType] of [["/robots.txt", "text/plain"], ["/sitemap.xml", "application/xml"], ["/llms.txt", "text/plain"]]) {
     const response = await fetch(baseUrl + path);
     assert.equal(response.status, 200, path);

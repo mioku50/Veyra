@@ -20,13 +20,19 @@ import {
   isInstrumentPath,
 } from "../lib/navigation/instrument.ts";
 import {
+  GUARD_INSTALL,
+  GUARD_MIN_VERSION,
+  GUARD_OLD_VERSION_WARNING,
   INTEGRATION_SNIPPETS,
   SNIPPET_ORIGIN,
 } from "../components/instrument/integration-snippets.ts";
 import {
   CONDITION_SENTENCE,
+  EMPTY_URL_PROMPT,
+  EMPTY_URL_USE_EXAMPLE,
   HEADLINE,
   LEGEND,
+  MEASURING_LINE,
   METHOD_AUTO_LABEL,
   NEXT_IF_YOU_PAY,
   NO_ANSWER_HEADLINE,
@@ -42,10 +48,14 @@ import {
   nextSteps,
   noAnswerCopy,
   noPayableChallengeAdvice,
+  observationsLine,
+  payeeSentence,
   reasonLabel,
   tallyLine,
   verdictSentences,
 } from "../components/instrument/plain-language.ts";
+import { HOME_LEDE } from "../lib/home-metadata.ts";
+import { payeeDataLine, readStateView } from "../components/instrument/state-view.ts";
 import {
   PREFLIGHT_BLOCKING_CODES,
   PREFLIGHT_PASS_DISCLAIMER,
@@ -535,9 +545,13 @@ const readoutStrings: string[] = [
   ...Object.values(HEADLINE), NO_ANSWER_HEADLINE, ...PASS_DOES_NOT_MEAN, NEXT_IF_YOU_PAY,
   ...Object.values(CONDITION_SENTENCE), ...Object.values(TRIPPED_SENTENCE), ...Object.values(REASON_LABEL),
   ...Object.values(LEGEND),
+  MEASURING_LINE, METHOD_AUTO_LABEL, methodHint(""), methodHint("GET"), methodHint("POST"),
+  EMPTY_URL_PROMPT, EMPTY_URL_USE_EXAMPLE, observationsLine(17, "30 Nov 2026 17:13:30 UTC"), observationsLine(null, null),
+  GUARD_OLD_VERSION_WARNING, HOME_LEDE,
+  ...INTEGRATION_SNIPPETS.flatMap((entry) => [entry.title, entry.body, entry.note ?? "", entry.code]),
 ];
 for (const view of [legacyPass, legacyBlock, contractPass, contractBlock, contradictory, refusal, perRequest]) {
-  readoutStrings.push(headline(view), tallyLine(view), evaluatedLine(view), ...verdictSentences(view));
+  readoutStrings.push(headline(view), tallyLine(view), evaluatedLine(view), ...verdictSentences(view), payeeSentence(view));
   for (const row of measurementRows(view, 1)) readoutStrings.push(row.field, row.measured, row.compared, row.result,
     row.measuredSub ?? "", row.comparedSub ?? "");
   for (const step of [...nextSteps(view, "17:18:30 UTC", true), ...nextSteps(view, null, false)]) {
@@ -756,3 +770,170 @@ assert(read("app/sitemap.ts").includes('"/developers"'), "/developers is in the 
 assert(!read("app/nova/page.tsx").includes("BRAND_TITLE"), "the Nova title no longer doubles the brand");
 
 console.log("[instrument-ui-test] passed: real preflight builder output read through the UI (pass, block, multiple offers, payee, per-request, testnet, refusals), listing readout, /state honesty, /developers");
+
+/* ── Round-2 review fixes: copy, outline, targets, form ── */
+const UI_COPY_FILES = [
+  ...filesUnder(GROUP), ...filesUnder("components/instrument"), ...filesUnder("components/home"),
+  ...filesUnder("components/check"), resolve(root, "lib/home-metadata.ts"),
+].filter((file) => /\.tsx?$/.test(file) && !file.includes(`${join("components", "instrument", "fixtures")}`));
+
+// The guard copy names the release that has the filtered 402 (copy#0): the
+// install line is pinned to it, so it cannot resolve 0.1.0, and 0.1.0 is
+// named as unsafe wherever the guard is offered.
+assert.equal(GUARD_MIN_VERSION, "0.2.0");
+assert.equal(GUARD_INSTALL, "npm install veyra-trust-guard@^0.2.0");
+assert.equal(snippet("npm").split("\n")[0], "// npm install veyra-trust-guard@^0.2.0", "the npm snippet installs a pinned guard");
+const npmSnippet = INTEGRATION_SNIPPETS.find((entry) => entry.id === "npm")!;
+assert(npmSnippet.note?.includes("From version 0.2.0"), "the home npm tab says from which version");
+assert(npmSnippet.note?.includes(GUARD_OLD_VERSION_WARNING), "the home npm tab warns about 0.1.0");
+assert.match(GUARD_OLD_VERSION_WARNING, /^Do not use 0\.1\.0: it returns the seller’s 402 unfiltered and treats refusals as “Veyra unavailable”\.$/);
+assert(developersPage.includes("From version {GUARD_MIN_VERSION}"), "/developers says from which version the 402 is filtered");
+assert(developersPage.includes("Do not use 0.1.0") && developersPage.includes("402 unfiltered")
+  && developersPage.includes("Veyra unavailable"), "/developers says 0.1.0 must not be used, and why");
+assert(developersPage.includes("{GUARD_INSTALL}"), "/developers shows the pinned install line");
+for (const file of UI_COPY_FILES) {
+  const source = readFileSync(file, "utf8");
+  assert(!/\b0\.1\.1\b/.test(source), `${relative(root, file)} names guard 0.1.1, which is not the fixed release`);
+  assert(!/npm install veyra-trust-guard(?!@\^0\.2\.0|@\^\$\{)/.test(source), `${relative(root, file)} offers an unpinned guard install`);
+}
+
+// No count of requests for a verdict (copy#1): it makes several unpaid
+// requests, usually one to read the 402 and one scored probe, and Auto-detect
+// tries GET and POST. (An index check on /state is one request, and says so.)
+for (const file of UI_COPY_FILES) {
+  const source = readFileSync(file, "utf8");
+  for (const phrase of [/one unpaid probe/i, /\b1 unpaid\b/i, /reads the (live )?(HTTP )?402( challenge)? once/i, /One request, no payment/i]) {
+    assert(!phrase.test(source), `${relative(root, file)} counts the unpaid requests: ${phrase}`);
+  }
+}
+assert(!/\bone\b|\bonce\b/i.test(HOME_LEDE), "the home lede does not count requests");
+assert(HOME_LEDE.includes("when a record exists"), "the lede says the payee is compared only when a record exists (copy#4)");
+assert(HOME_LEDE.includes("against your budget"), "the lede says the price is held against the caller's budget (copy#4)");
+assert(MEASURING_LINE.includes("unpaid requests") && !/\bone\b/i.test(MEASURING_LINE));
+assert(homePage.includes("<dt className=\"ins-label\">Probes</dt>") && homePage.includes("<dd>unpaid</dd>"), "spec cell: Probes, unpaid");
+assert(homePage.includes("<b>Probe</b>Unpaid requests, no payment header."), "step 1 has no request count");
+assert(homePage.includes("<b>Compare</b>Your budget; catalogue and saved checks when they exist."), "step 3 (copy#4)");
+const listingPage = read(`${GROUP}/check/[resourceKey]/page.tsx`);
+assert(listingPage.includes('meta="free · unpaid requests, no payment header · valid 5 min"'), "/check/<key> meta has no count");
+
+// Payee sentences by source (copy#2).
+assert.equal(payeeSentence(legacyPass), "This response does not report payee comparisons.");
+assert(verdictSentences(legacyPass).includes("This response does not report payee comparisons."));
+assert(!verdictSentences(legacyPass).some((line) => /comparison (ran|was made)/.test(line)),
+  "a legacy response never claims a comparison ran or did not run");
+assert.equal(payeeSentence(realPerRequestView),
+  "No payee comparison was made on this check (no catalogue payee to compare with; no saved check to compare with).");
+const onePayeeReason = structuredClone(contractPassBody);
+(onePayeeReason.preflight.checks as Array<Record<string, unknown>>)[7] =
+  { code: "payto_differs_from_catalog", status: "not_reported", reason: "reference_unavailable" };
+assert.equal(payeeSentence(asReadout(readVerdictView(200, onePayeeReason))),
+  "No payee comparison was made on this check (reference lookup failed; no saved check to compare with).");
+const samePrecondition = asReadout(readVerdictView(200, legacyBody({
+  result: "pass", blocking: [], notes: [],
+  checks: contractChecks(clear("over_budget")).map((check) => check.code.startsWith("payto_")
+    ? { code: check.code, status: "not_reported", reason: "precondition_failed" } : check),
+})));
+assert.equal(payeeSentence(samePrecondition), "No payee comparison was made on this check (an earlier condition tripped).",
+  "one reason shared by both payee checks is said once");
+assert.equal(payeeSentence(contractPass), "The payee matches the catalogue listing.");
+
+// The payee data line states computed facts only (copy#3).
+const stateFixture = readStateView({
+  kind: "live", computedAt: "2026-11-30T21:21:00.000Z", windows: { checksDays: 30, listingsDays: 7 },
+  overview: { checksInWindow: 2304 }, drift: { paytoChangedCount: 545,
+    payeeChangePairs: [{ payees: [OTHER, LIVE], events: 539, endpoints: 120, hosts: 9, share: 539 / 545 }] },
+});
+const dataLine = payeeDataLine(stateFixture);
+assert(dataLine, "a dominant pair gives a data line");
+assert.equal(dataLine.text, "In the last 30 days, 545 of 2,304 unpaid checks (23.7%) saw a payee different from the catalogue; "
+  + "539 of them (98.9%) involve the same two wallets (catalogue payee vs live payee) across 9 hosts.");
+for (const file of ["components/instrument/state-view.ts", `${GROUP}/page.tsx`, `${GROUP}/state/page.tsx`]) {
+  const source = read(file).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+  assert(!/\brotat\w*|\balternating\b|\bone operator\b(?! can)/i.test(source), `${file} interprets the payee pairs beyond the data`);
+}
+const noHosts = readStateView({ windows: { checksDays: 30 }, overview: { checksInWindow: 10 },
+  drift: { paytoChangedCount: 4, payeeChangePairs: [{ payees: [OTHER, LIVE], events: 3, hosts: null, share: null }] } });
+assert.equal(payeeDataLine(noHosts)?.text,
+  "In the last 30 days, 4 of 10 unpaid checks (40.0%) saw a payee different from the catalogue; 3 of them (75.0%) involve the same two wallets (catalogue payee vs live payee).",
+  "without a host count the line says nothing about hosts");
+
+// Labels and windows (copy#5, copy#6).
+assert(snippet("npm").endsWith("// Your x402 client still signs, under your own rules."), "the npm snippet promises no review step");
+assert(!/review and sign/i.test(snippet("npm")));
+assert(homePage.includes("hostnames, not operators") && !homePage.includes("sellers by hostname"));
+assert.equal(observationsLine(17, "30 Nov 2026 17:13:30 UTC"), "17 observations on record · all time · as of 30 Nov 2026 17:13:30 UTC");
+assert.equal(observationsLine(1, null), "1 observation on record · all time");
+assert.equal(observationsLine(null, "30 Nov 2026 17:13:30 UTC"), "observations not reported · as of 30 Nov 2026 17:13:30 UTC");
+assert.equal((readoutSource.match(/observationsLine\(/g) ?? []).length, 2, "the Evidence fold and its bar both give the window and time");
+
+// Heading outline (ux#3): h1, then an h2 for the integrations and one above a live readout.
+const tabsSource = read("components/instrument/integration-tabs.tsx");
+assert(/<h2 id=\{headingId\} className="sr-only">\s*Use it from your agent\s*<\/h2>/.test(tabsSource), "the integration panel has a hidden h2");
+assert(tabsSource.includes("aria-labelledby={headingId}") && tabsSource.includes("<h3>{snippet.title}</h3>"));
+assert(checkerSource.includes('title="Your readout"') && checkerSource.includes('id="readout-heading"'),
+  "a live readout sits under an h2 'Your readout'");
+assert(homePage.includes('aria-labelledby="readout-heading"'), "the readout section is named by its heading");
+
+// The phone order and the /#check landing (ux#1): the form follows the headline in the source.
+const heroOrder = ["ins-hero-head", 'className="ins-hero-form" id="check"', "ins-hero-aside", "ins-hero-int"].map((marker) => homePage.indexOf(marker));
+assert(heroOrder.every((position) => position > 0), "the hero has head, form, aside and integrations");
+assert.deepEqual([...heroOrder].sort((a, b) => a - b), heroOrder, "source order: head, form (#check), aside, integrations");
+assert(!homePage.includes('className="ins-hero" id="check"'), "/#check targets the form, not the hero");
+assert(/grid-template-areas:\s*"head form"\s*"aside int"/.test(block(".ins-hero {")), "wide screens place the columns by area");
+assert(/scroll-margin-top: 16px/.test(block(".ins-hero-form {")));
+
+// Focus ring on the faceplate (ux#0): ink on ink would vanish.
+assert(/\[data-surface="instrument"\] :is\(\.ins-strip, \.ins-footer, \.ins-ro-head\) :focus-visible\s*{\s*outline-color: var\(--face-ink\);/.test(css),
+  "on the faceplate the ring takes --face-ink");
+
+// 44 x 44 for every standalone target (ux#4); inline prose links are exempt by WCAG 2.5.8 and in the browser test.
+for (const selector of [".ins-tap {", ".ins-links a {", ".ins-menu > summary {", ".ins-footer li a {"]) {
+  assert(/min-width: (4[4-9]|[5-9]\d)px/.test(block(selector)), `${selector} must be at least 44px wide`);
+}
+
+// The URL field starts empty and the placeholder reads as a hint (ux#5).
+assert(checkerSource.includes('const [resource, setResource] = useState("");'), "the URL field is never prefilled");
+assert(!/useState\(EXAMPLE_RESOURCE\)|defaultValue=\{EXAMPLE_RESOURCE\}/.test(checkerSource));
+assert(/color: var\(--field\)/.test(block(".ins-f input::placeholder {")), "the placeholder takes the field colour");
+assert(checkerSource.includes("{EMPTY_URL_PROMPT}") && checkerSource.includes("{EMPTY_URL_USE_EXAMPLE}"), "an empty submit offers the example");
+const emptyBranch = checkerSource.slice(checkerSource.indexOf("if (!trimmed) {"), checkerSource.indexOf("const urlError"));
+assert(emptyBranch.includes("setMissingUrl(true)") && emptyBranch.includes("return;") && !emptyBranch.includes("fetch("),
+  "an empty submit sends nothing");
+const fillExample = checkerSource.slice(checkerSource.indexOf("function fillExample()"), checkerSource.indexOf("async function onSubmit"));
+assert(!/fetch\(|onSubmit|requestSubmit|\.submit\(/.test(fillExample), "the example only fills the field; it never runs a check");
+
+// Reduced motion for the result scroll (ux#7).
+const motion = read("components/instrument/motion.ts");
+assert(motion.includes('"(prefers-reduced-motion: reduce)"') && motion.includes('? "auto" : "smooth"'));
+for (const source of [checkerSource, liveVerdictSource]) {
+  assert(source.includes("behavior: resultScrollBehavior()"), "the result scroll asks for reduced motion");
+  assert(!/behavior: "smooth"/.test(source), "no unconditional smooth scroll");
+}
+
+// /check: a labelled method select that round-trips ?method= (ux#6), a scroll hint, and no claim of filtering.
+const indexPage = read(`${GROUP}/check/page.tsx`);
+assert(/<label className="ins-f ins-search-method">\s*<span className="ins-label">Method<\/span>/.test(indexPage), "the method select is labelled");
+assert(/<select name="method" defaultValue=\{method\}>\s*<option value="">All<\/option>\s*<option value="GET">GET<\/option>\s*<option value="POST">POST<\/option>/.test(indexPage));
+assert(indexPage.includes("pageHref(term, page - 1, method)") && indexPage.includes("pageHref(term, page + 1, method)"),
+  "the page links keep the method");
+assert(!/filtered by method|filter(ed|s)? (to|by) (GET|POST)|only (GET|POST) listings/i.test(indexPage.replace(/\/\/.*$/gm, "")),
+  "the page does not claim to filter by method before the index query takes it");
+assert(indexPage.includes('className="ins-label ins-scroll-hint" aria-hidden="true"'), "a scroll hint above the table");
+assert(/display: block/.test(css.slice(css.indexOf("@media (max-width: 759px) {\n  .ins-scroll-hint"))), "the hint shows below 760px");
+
+// The listing 404 points to the index search (regressions#4).
+const notFound = read(`${GROUP}/not-found.tsx`);
+assert(/<form method="get" action="\/check" role="search"/.test(notFound) && notFound.includes('name="q"'), "the 404 offers the index search");
+
+// Round-1 requests from the safety track, confirmed.
+assert.equal(CIRCLE_ALLOWLIST_SCOPE_WARNING,
+  "Once applied, this wallet can send USDC on Arc only to the listed addresses; every other Arc transfer is refused. "
+  + "A recipient allowlist coexists with your spending limits. Circle's documentation does not say recipient rules cover "
+  + "x402 signatures or Gateway nanopayments, so treat this as a limit on direct transfers, not a guarantee of who your x402 client pays.",
+  "the allowlist scope warning is the shared text, word for word");
+assert(/<p className="ins-allowlist-warning">[\s\S]*\{policy\.warning\}[\s\S]*<\/p>/.test(read("components/check/circle-allowlist-card.tsx")));
+for (const file of [...filesUnder("app"), ...filesUnder("components")].filter((path) => /\.tsx?$/.test(path))) {
+  assert(!readFileSync(file, "utf8").includes("Preflight: pass ("), `${relative(root, file)} still prints "Preflight: pass (…)"`);
+}
+
+console.log("[instrument-ui-test] passed: guard 0.2.0 copy, no request counts, payee wording by source, computed-only data line, outline, hero order, faceplate focus ring, 44px targets, empty URL field, reduced motion, /check method select, 404 search, safety requests");
