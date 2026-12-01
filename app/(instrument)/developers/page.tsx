@@ -66,14 +66,14 @@ const PREFLIGHT_FIELDS: Array<[string, string]> = [
   ["checks[].reference", "What the live value was compared with: {source, value, observedAt?}. The sources are listed below."],
   ["checks[].detail", "The blocking signal's text, when the condition tripped."],
   ["summary", "{total, tripped, clear, notReported}: the counts of checks[] by status. total is checks.length."],
-  ["offer", "The exact Arc Mainnet USDC accept that was evaluated, addresses lowercase: {scheme, network, asset, payTo, amountAtomic, maxTimeoutSeconds}. Pay only this accept. null on a refusal."],
+  ["offer", "The exact Arc Mainnet USDC accept that was evaluated, addresses lowercase: {scheme, network, asset, payTo, amountAtomic, maxTimeoutSeconds}. Pay only this accept, from an x402 v2 client restricted to eip155:5042 or through the guard: a client that accepts every EVM network signs the first accept it supports, and the note offer_not_first says when that is another one. null on a refusal."],
   ["meaning", "The sentence at the top of this page, word for word, in every answer."],
   ["evaluatedAt", `ISO time of the evaluation; on a verdict it equals issuedAt. A verdict expires ${VERDICT_TTL_MINUTES} minutes after issuedAt.`],
 ];
 
 const BESIDE_PREFLIGHT: Array<[string, string]> = [
   ["resource", "The identity the answer is filed under: the URL normalized, without a trailing slash and with the query sorted."],
-  ["probedUrl", "The URL that was requested: as you gave it, trailing slash and query kept."],
+  ["probedUrl", "The URL that was requested: as you gave it, trailing slash and query kept. A resource that starts or ends with an invisible Unicode space is refused (resource_not_a_url), because fetch would request it percent-encoded into another path."],
   ["method", "The method that was checked. Without one in the request, the catalogued method (or POST) is tried first, and the other only if that finds no Arc offer."],
   ["granted, decision, alerts", "Legacy fields kept for older clients. They are not authoritative and can disagree with preflight: the answer is preflight.result."],
 ];
@@ -165,15 +165,21 @@ export default function DevelopersPage() {
               From version {GUARD_MIN_VERSION}, on a pass the guard hands your client a rebuilt 402 that holds only the
               accept the preflight evaluated (<code>preflight.offer</code>), in the PAYMENT-REQUIRED header and in the
               body: same scheme, network, asset, payee and amount, and every amount the accept states (
-              <code>amount</code> and <code>maxAmountRequired</code>) must be that amount. If no accept matches, it
+              <code>amount</code> and <code>maxAmountRequired</code>) must be that amount. Its{" "}
+              <code>maxTimeoutSeconds</code> must be a whole number of seconds written as a number, the one the offer
+              names: a client adds it to the current time, and a window written as text is joined to it instead. If no
+              accept matches, it
               blocks with <code>challenge_mismatch</code>. If a PAYMENT-REQUIRED header cannot be read, it blocks with{" "}
-              <code>challenge_unreadable</code> and never passes that header on.
+              <code>challenge_unreadable</code> and never passes that header on. So does a 402 nested too deeply to
+              rebuild: every block is a <code>VeyraBlockedError</code>.
             </p>
             <p>
               It also blocks with <code>challenge_mismatch</code> when the answer contradicts itself or your budget:{" "}
               <code>preflight.offer</code> names another payee than <code>payTo</code>, another amount than{" "}
-              <code>priceUsdc</code>, or more than <code>budgetUsdc</code>. It does not rely on the server alone to
-              keep your budget.
+              <code>priceUsdc</code>, or more than <code>budgetUsdc</code>, or it is not the Arc Mainnet USDC{" "}
+              <code>exact</code> offer the preflight evaluates. It does not rely on the server alone to keep your
+              budget. A pass that still lists a tripped check is a block, and the preflight is asked about the URL your{" "}
+              <code>fetch</code> requested.
             </p>
             <h3>How long it waits</h3>
             <p>
@@ -196,6 +202,13 @@ export default function DevelopersPage() {
               Body: <code>resource</code> (https URL, required), <code>method</code> (GET or POST, optional; without
               it, the catalogued method or POST is tried first, and the other only if that finds no Arc offer) and{" "}
               <code>budgetUsdc</code> (optional). Endpoint: <code>{VERDICT_URL}</code>.
+            </p>
+            <p>
+              If you pay, pay only <code>preflight.offer</code>, from an x402 v2 client restricted to{" "}
+              <code>eip155:5042</code> or through the guard. A client that accepts every EVM network signs the first
+              accept it supports, which can be another network&rsquo;s; the note <code>offer_not_first</code> says when.
+              A 402 that a client reads as anything but x402 v2 always blocks (<code>arc_mainnet_usdc_missing</code>):
+              x402 v1 has no network name for Arc Mainnet.
             </p>
           </div>
           <CodeBlock code={rest.code} language={rest.language} label="REST curl example" />

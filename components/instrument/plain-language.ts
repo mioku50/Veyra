@@ -80,7 +80,7 @@ export const CONDITION_SENTENCE: Record<string, string> = {
   no_402_response: "The endpoint must answer with HTTP 402 Payment Required.",
   challenge_unparseable: "The 402 challenge must be a readable x402 offer.",
   critical_failure: "The probe must not hit a critical protocol failure.",
-  arc_mainnet_usdc_missing: "The offer must include USDC on Arc Mainnet (eip155:5042).",
+  arc_mainnet_usdc_missing: "The offer must include USDC on Arc Mainnet (eip155:5042), in a challenge an x402 client reads as x402 v2.",
   multiple_arc_offers:
     `The challenge (PAYMENT-REQUIRED header and body together) must carry exactly one Arc Mainnet offer that ${BRAND.name} can read, so there is one payee and one price.`,
   over_budget: "The quoted price must be within your budget.",
@@ -94,7 +94,7 @@ export const TRIPPED_SENTENCE: Record<string, string> = {
   no_402_response: "The endpoint did not answer with HTTP 402 Payment Required.",
   challenge_unparseable: "The 402 challenge could not be read as an x402 offer.",
   critical_failure: "The probe hit a critical protocol failure.",
-  arc_mainnet_usdc_missing: "There is no usable USDC offer on Arc Mainnet.",
+  arc_mainnet_usdc_missing: "There is no usable USDC offer on Arc Mainnet, or the challenge is not x402 v2, so no client signs it as checked.",
   multiple_arc_offers:
     `The challenge carries more than one Arc Mainnet offer, or one that ${BRAND.name} cannot read, so the payee or the price is ambiguous.`,
   over_budget: "The quoted price is above your budget.",
@@ -136,6 +136,8 @@ export const NOTE_DETAIL: Record<string, string> = {
   no_saved_check: "No saved check with a live payee, so that payee comparison was not made.",
   reference_unavailable: "A payee reference could not be read, so that comparison was not made.",
   price_not_quoted: "The empty probe was quoted no price, so the budget was not compared.",
+  offer_not_first:
+    "A client that accepts every EVM network signs another accept in this 402 first (meta: network, payTo, amountAtomic). Pay only preflight.offer, from an x402 v2 client restricted to eip155:5042 or through veyra-trust-guard.",
 } satisfies Record<PreflightNoteCode, string>;
 
 export const STATUS_LABEL: Record<ConditionStatus, string> = {

@@ -90,7 +90,7 @@ export const INTEGRATION_SNIPPETS: readonly IntegrationSnippet[] = [
     tab: "REST",
     eyebrow: "REST · free · no key",
     title: "Ask before you sign",
-    body: "Read preflight.result: pass or block. preflight.blocking names what stopped it. The default budget is 1 USDC.",
+    body: "Read preflight.result: pass or block. preflight.blocking names what stopped it. The default budget is 1 USDC. If you pay, pay only preflight.offer, from an x402 v2 client restricted to eip155:5042.",
     language: "shell",
     code: [
       "curl -sS -X POST \\",
