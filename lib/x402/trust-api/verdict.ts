@@ -472,9 +472,36 @@ export async function computeTrustApiVerdict(input: {
   const now = input.now ?? new Date();
   const issuedAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + TRUST_API_VERDICT_TTL_SECONDS * 1000).toISOString();
-  const publicChallenge = input.publicArc ? await readPublicArcChallenge({
+
+  /**
+   * Runs a public-route step that reads the seller's live 402. A failure there
+   * that is not already a refusal means the seller's answer broke the reader.
+   * That is a fact about the seller, refused as a challenge that cannot be
+   * parsed, with a block preflight; it is never "Veyra is unavailable" (503),
+   * which a guard in allow mode answers by releasing the raw 402.
+   */
+  const readingSeller = async <T>(method: ProbeMethod, step: () => Promise<T> | T): Promise<T> => {
+    try {
+      return await step();
+    } catch (error) {
+      if (!input.publicArc || error instanceof TrustApiError) throw error;
+      console.warn("trust_api_seller_challenge_unreadable", {
+        errorName: error instanceof Error ? error.name : "unknown_error",
+      });
+      throw new TrustApiError("no_payable_challenge", 422,
+        "The endpoint published no readable HTTP 402 challenge for the method checked.", {
+          resource,
+          probedUrl,
+          method,
+          preflight: buildRefusalPreflight({ stage: "unparseable", evaluatedAt: issuedAt, httpStatus: 402 }),
+        });
+    }
+  };
+
+  const firstMethod = typeof input.method === "string" && input.method.trim().toUpperCase() === "GET" ? "GET" : "POST";
+  const publicChallenge = input.publicArc ? await readingSeller(firstMethod, () => readPublicArcChallenge({
     resource, target: probedUrl, method: input.method, lookupMethod: input.catalogueMethod, fetchImpl: input.probeFetchImpl, now,
-  }) : null;
+  })) : null;
   /* The signed clearance runs on testnets; Arc mainnet payee references and
      the Arc offer conditions do not apply to it. */
   const scope = publicChallenge ? "public_arc" as const : "testnet_clearance" as const;
@@ -576,7 +603,7 @@ export async function computeTrustApiVerdict(input: {
   if (!baselineAccept || !isAddress(baselineAccept.payTo)) {
     // Nothing payable was published, so there is nothing to have an opinion
     // about. This is a refusal, not a low score.
-    const probe = await probeX402Resource(
+    const probe = await readingSeller(method, () => probeX402Resource(
       expectationFromAccept({
         candidateId: `direct:${resourceKey.slice(0, 16)}`,
         resource: probedUrl,
@@ -587,7 +614,7 @@ export async function computeTrustApiVerdict(input: {
         },
       }),
       { fetchImpl: input.probeFetchImpl, now },
-    );
+    ));
     void recordEndpointObservation({
       resourceKey, resourceUrl: resource, method,
       network: baselineAccept?.network ?? "", probe,
@@ -617,7 +644,7 @@ export async function computeTrustApiVerdict(input: {
      in any notation, scheme, asset or channel. */
   let probeAccepts: Record<string, unknown>[] = [];
   let probeChannels: ChallengeChannels | null = null;
-  const probe = await probeX402Resource(expectation, {
+  const probe = await readingSeller(method, () => probeX402Resource(expectation, {
     fetchImpl: input.probeFetchImpl,
     now,
     filterAccepts: (accepts) => {
@@ -625,7 +652,7 @@ export async function computeTrustApiVerdict(input: {
       return probeAccepts;
     },
     observeChannels: (channels) => { probeChannels = channels; },
-  });
+  }));
 
   void recordEndpointObservation({
     resourceKey,
@@ -753,16 +780,16 @@ export async function computeTrustApiVerdict(input: {
   const lastObservationPriceRaw = lastObservation?.observed_price_usdc !== null && lastObservation?.observed_price_usdc !== undefined
     ? Number(lastObservation.observed_price_usdc)
     : null;
-  const offer = offerFrom(probeAccepts, { ...liveAccept, network: effectiveNetwork });
+  const offer = await readingSeller(method, () => offerFrom(probeAccepts, { ...liveAccept, network: effectiveNetwork }));
   /* The scored offer is counted as well as every Arc accept the census read,
      so the accept that was evaluated can never be missing from
      multiple_arc_offers, whatever the census reads past. */
   const arcOffers = publicChallenge
-    ? [
+    ? await readingSeller(method, () => [
         ...publicChallenge.arcOffers,
         ...arcOffersIn(probeChannels),
         { payTo: offer.payTo, amountAtomic: offer.amountAtomic, asset: offer.asset, scheme: offer.scheme },
-      ]
+      ])
     : [];
   const preflight = buildVerdictPreflight({
     probe: {

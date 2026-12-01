@@ -723,3 +723,34 @@ test("a 5xx carrying a block preflight is a refusal even with allow; any other 5
     );
   }
 });
+
+test("R2-C2: Veyra's refusal of a 402 it cannot read is a block even with allow", async () => {
+  const unreadable = {
+    error: { code: "no_payable_challenge", message: "The endpoint published no payment option Veyra can evaluate." },
+    resource,
+    method: "GET",
+    preflight: {
+      result: "block",
+      blocking: [{ code: "challenge_unparseable", detail: "HTTP 402 challenge could not be parsed as a valid x402 offer." }],
+      notes: [],
+      checks: [
+        { code: "endpoint_unreachable", status: "clear" },
+        { code: "no_402_response", status: "clear", measured: 402 },
+        { code: "challenge_unparseable", status: "tripped", detail: "HTTP 402 challenge could not be parsed as a valid x402 offer." },
+      ],
+      summary: { total: 9, tripped: 1, clear: 2, notReported: 6 },
+      offer: null,
+    },
+  };
+  for (const failMode of ["allow", "block"] as const) {
+    const { fetchImpl } = stub(() => v2Response([arcAccept()]), () => Response.json(unreadable, { status: 422 }));
+    await rejectsBlocked(
+      guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, onVeyraUnavailable: failMode, fetchImpl }),
+      (error) => {
+        assert.equal(error.unavailable, false, failMode);
+        assert.equal(error.refusalCode, "no_payable_challenge");
+        assert.equal(error.blocking[0]?.code, "challenge_unparseable");
+      },
+    );
+  }
+});

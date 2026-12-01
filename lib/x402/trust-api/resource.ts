@@ -230,8 +230,6 @@ export async function readX402Challenge(
   }
 
   const headerValue = response.headers.get("payment-required");
-  const headerChallenge = decodePaymentRequiredHeader(headerValue);
-  const header = parseChallengeAccepts(headerChallenge);
   /* The body is read even when the header is scored: a v1 client reads it. */
   let body: unknown = null;
   try {
@@ -239,15 +237,31 @@ export async function readX402Challenge(
   } catch {
     body = null;
   }
-  const parsed = header ?? parseChallengeAccepts(body);
-  const challenge: unknown = header ? headerChallenge : body;
-  const x402Version = challengeVersion(challenge);
-  return {
-    accepts: (parsed ?? []).map((raw) => readAccept(raw, { x402Version })),
-    httpStatus: response.status,
-    docsUrl: challengeDocsUrl(challenge),
-    channels: response.status === 402 ? readChallengeChannels(headerValue, body) : null,
-  };
+  try {
+    const headerChallenge = decodePaymentRequiredHeader(headerValue);
+    const header = parseChallengeAccepts(headerChallenge);
+    const parsed = header ?? parseChallengeAccepts(body);
+    const challenge: unknown = header ? headerChallenge : body;
+    const x402Version = challengeVersion(challenge);
+    return {
+      accepts: (parsed ?? []).map((raw) => readAccept(raw, { x402Version })),
+      httpStatus: response.status,
+      docsUrl: challengeDocsUrl(challenge),
+      channels: response.status === 402 ? readChallengeChannels(headerValue, body) : null,
+    };
+  } catch {
+    /* Whatever the seller sent broke the reader. That is a challenge that
+       cannot be read, a fact about the seller, and never "Veyra is
+       unavailable": a guard in allow mode fails open on that. */
+    return {
+      accepts: [],
+      httpStatus: response.status,
+      docsUrl: null,
+      channels: response.status === 402
+        ? { header: { x402Version: null, accepts: [], unreadable: "the 402 challenge could not be read" }, body: null }
+        : null,
+    };
+  }
 }
 
 

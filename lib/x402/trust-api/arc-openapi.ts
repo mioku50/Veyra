@@ -85,7 +85,7 @@ function verdictPathItem() {
           { error: { code: "budget_invalid", message: "`budgetUsdc` is outside the supported range." } },
         ),
         422: refusal(
-          "The endpoint answered, but offered nothing Veyra can evaluate as payable on Arc mainnet: no_payable_challenge, arc_mainnet_not_offered or arc_quote_unavailable. preflight.result is block.",
+          "The endpoint answered, but offered nothing Veyra can evaluate as payable on Arc mainnet: no_payable_challenge (no 402, or a 402 that cannot be read), arc_mainnet_not_offered or arc_quote_unavailable. preflight.result is block.",
           {
             error: { code: "arc_mainnet_not_offered", message: "The endpoint offered no usable Arc mainnet USDC option in its live x402 challenge." },
             resource: "https://seller.example/api",
