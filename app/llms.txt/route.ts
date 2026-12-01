@@ -4,8 +4,17 @@ import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
 import { ARC_OPENAPI_PATH, ARC_TRUST_API } from "@/lib/x402/trust-api/arc-mainnet";
 import { PREFLIGHT_PASS_DISCLAIMER } from "@/lib/x402/trust-api/preflight";
 
+/**
+ * Whether veyra-trust-guard 0.2.0 is on npm. npm serves only 0.0.0-stage and
+ * 0.1.0 until the owner publishes it; set this to true in the same change.
+ */
+const GUARD_0_2_0_ON_NPM = false;
+
 export function GET() {
   const origin = VEYRA_ORIGIN;
+  const guardInstall = GUARD_0_2_0_ON_NPM
+    ? "installed pinned with `npm install veyra-trust-guard@^0.2.0`."
+    : "installed pinned with `npm install veyra-trust-guard@^0.2.0`. 0.2.0 is not on npm yet, so that install fails until it is published.";
   return new Response([
     `# ${BRAND.name}`,
     "",
@@ -19,7 +28,7 @@ export function GET() {
     `- [Counterparty selection](${origin}${ARC_TRUST_API.select.path}): paid ranked choice of sellers on Arc Mainnet, ${ARC_TRUST_API.select.priceUsdc} USDC.`,
     `- [API & MCP](${origin}/developers): how to call the verdict, the MCP server and the npm guard.`,
     `- [MCP](${origin}/api/mcp): Streamable HTTP for verdict, history summary and resource discovery.`,
-    `- [npm guard](https://www.npmjs.com/package/veyra-trust-guard): veyra-trust-guard 0.2.0 or later, installed pinned with \`npm install veyra-trust-guard@^0.2.0\`. It asks the free verdict on every 402 and releases only the accept that was evaluated. Do not use 0.1.0: it returns the seller's 402 unfiltered and treats refusals as "${BRAND.name} unavailable".`,
+    `- [npm guard](https://www.npmjs.com/package/veyra-trust-guard): veyra-trust-guard 0.2.0 or later, ${guardInstall} It asks the free verdict on every 402 and releases only the accept that was evaluated. Do not use 0.1.0: it returns the seller's 402 unfiltered and treats refusals as "${BRAND.name} unavailable".`,
     `- [Arc endpoints](${origin}/check): public catalogue and unpaid check results.`,
     `- [State of Arc x402](${origin}/state): observed Arc Mainnet x402 market metrics and methodology.`,
     `- [State of Arc x402 JSON](${origin}/state.json): live Arc x402 metrics (kind:"live", computedAt), recomputed every 10 minutes. \`/state.json?month=YYYY-MM\` serves a stored monthly snapshot (kind:"snapshot").`,
