@@ -990,10 +990,30 @@ for (const selector of [".ins-tap {", ".ins-links a {", ".ins-menu > summary {",
   assert(/min-width: (4[4-9]|[5-9]\d)px/.test(block(selector)), `${selector} must be at least 44px wide`);
 }
 
+// Landmarks and names (round 2): a skip link first, the status strip in an
+// aside, scrollable code as a named region, unique region names, and <dl>
+// groups that hold only <dt> and <dd>.
+assert(groupLayout.indexOf('<a className="ins-skip" href="#content">') < groupLayout.indexOf("<StatusStrip"), "the skip link comes first");
+assert(groupLayout.includes('<div className="ins-main" id="content">'), "the skip link targets the page content");
+assert(strip.includes('<aside className="ins-strip" aria-label="Instrument status"') && !strip.includes('role="note"'), "the strip is an aside");
+assert(read("components/instrument/code-block.tsx").includes('<pre tabIndex={0} role="region" aria-label={label}>'), "a named pre is a region");
+assert(statePage.includes('aria-label="Colophon table"') && !statePage.includes('aria-label="Colophon"'), "/state names its colophon table apart from its section");
+assert(listingPage.includes('aria-label="Saved unpaid checks table"'), "the listing names its table apart from its section");
+assert(listingPage.includes('if (offer.state === "missing") return { title: "Listing not found"'), "a missing listing's 404 is titled as such");
+for (const [name, source] of [["readout", readoutSource], ["home", homePage], ["state", statePage]] as const) {
+  for (const group of source.match(/<dl className="ins-(?:tally|idx)">[\s\S]*?<\/dl>/g) ?? []) {
+    assert(!/<\/dd>\s*<span/.test(group) && !/<\/dt>\s*<span/.test(group), `${name}: no loose span beside a dt or dd`);
+  }
+}
+
 // The URL field starts empty and the placeholder reads as a hint (ux#5).
 assert(checkerSource.includes('const [resource, setResource] = useState("");'), "the URL field is never prefilled");
 assert(!/useState\(EXAMPLE_RESOURCE\)|defaultValue=\{EXAMPLE_RESOURCE\}/.test(checkerSource));
-assert(/color: var\(--field\)/.test(block(".ins-f input::placeholder {")), "the placeholder takes the field colour");
+// It is text, so it keeps 4.5:1 (ink-3, not the 3:1 field colour), and it
+// starts with "e.g." so it never reads as a value (round 2).
+assert(/color: var\(--ink-3\)/.test(block(".ins-f input::placeholder {")), "the placeholder takes the 4.5:1 hint colour");
+assert(checkerSource.includes("placeholder={`e.g. ${EXAMPLE_RESOURCE}`}") && checkerSource.includes("placeholder={`e.g. ${DEFAULT_BUDGET_USDC.toFixed(2)}`}"),
+  "both placeholders read as examples");
 assert(checkerSource.includes("{EMPTY_URL_PROMPT}") && checkerSource.includes("{EMPTY_URL_USE_EXAMPLE}"), "an empty submit offers the example");
 const emptyBranch = checkerSource.slice(checkerSource.indexOf("if (!trimmed) {"), checkerSource.indexOf("const urlError"));
 assert(emptyBranch.includes("setMissingUrl(true)") && emptyBranch.includes("return;") && !emptyBranch.includes("fetch("),
@@ -1084,8 +1104,8 @@ console.log("[instrument-ui-test] passed: /check on the safety index data (metho
 /* ── Lower bounds when a read is incomplete: home index gauges and /state ── */
 assert.equal(coverageLine(capped!), "at least 25,000 checks covering at least 12,000 of at least 25,000 listings (the read stopped at the row cap, so no share is given)");
 assert.equal(coverageLine({ ...capped!, truncated: false }), "25,000 checks covering 12,000 of 25,000 listings (48.0%)");
-assert(homePage.includes("<CountGauge value={index.listings} lowerBound={indexFloor} />")
-  && homePage.includes("<CountGauge value={index.checks7d} lowerBound={indexFloor} />"), "the home gauges show lower bounds");
+assert(homePage.includes('<CountGauge value={index.listings} lowerBound={indexFloor} sub="catalogued offers" />')
+  && homePage.includes('<CountGauge value={index.checks7d} lowerBound={indexFloor} sub="probes, no payment" />'), "the home gauges show lower bounds");
 assert(homePage.includes('<small className="ins-idx-floor">at least </small>'), "a capped gauge says at least");
 
 // /state: since-prior counts are lower bounds from coverageFrom when older checks were deleted.

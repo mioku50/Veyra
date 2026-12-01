@@ -406,7 +406,38 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   }
 }
 
-/* ── Shell: status strip, header, footer faceplate ── */
+/* ── Shell: skip link, status strip, header, footer faceplate ── */
+/* "Skip to content": no box until it has focus, then a 44px row on paper
+   above the strip, so its ring sits on paper like every other ring. */
+.ins-skip {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ins-skip:focus {
+  position: static;
+  display: flex;
+  align-items: center;
+  width: auto;
+  height: auto;
+  min-height: 44px;
+  padding: 0 var(--ins-gutter);
+  overflow: visible;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+/* At the top edge of the page: the ring is drawn inside the row, not cut off. */
+.ins-skip:focus-visible {
+  outline-offset: -4px;
+}
 .ins-strip {
   background: var(--face);
   color: var(--face-ink);
@@ -853,10 +884,10 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   appearance: none;
 }
 
-/* A placeholder is a hint, not a value: the 3:1 field colour, so an empty
-   field never reads as filled in. */
+/* A placeholder is a hint, not a value: it starts with "e.g." so an empty
+   field never reads as filled in, and it is text, so it keeps 4.5:1. */
 .ins-f input::placeholder {
-  color: var(--field);
+  color: var(--ink-3);
   opacity: 1;
 }
 
@@ -1363,6 +1394,12 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
 .ins-tally .ins-label {
   letter-spacing: 0.02em;
   text-transform: none;
+}
+
+/* The line under a tally figure, inside its dd. */
+.ins-dd-sub {
+  display: block;
+  margin-top: 4px;
 }
 
 .ins-notmean {
@@ -2085,11 +2122,16 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   letter-spacing: 0;
 }
 
+/* The line under a gauge figure, inside its dd. */
 .ins-idx-sub {
+  display: block;
+  margin-top: 4px;
   color: var(--ink-3);
   font-family: var(--font-mono);
   font-size: 12px;
+  font-weight: 400;
   line-height: 1.4;
+  letter-spacing: 0;
 }
 
 @media (max-width: 759px) {

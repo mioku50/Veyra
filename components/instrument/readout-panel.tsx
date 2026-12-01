@@ -161,13 +161,15 @@ export function ReadoutPanel({
               <dt className="ins-label">Evaluated</dt>
               <dd>
                 {view.summary.clear + view.summary.tripped} / {view.summary.total}
+                <span className="ins-label ins-dd-sub">{view.summary.notReported} not reported</span>
               </dd>
-              <span className="ins-label">{view.summary.notReported} not reported</span>
             </div>
             <div>
               <dt className="ins-label">Notes</dt>
-              <dd>{view.notes.length}</dd>
-              <span className="ins-label">non-blocking</span>
+              <dd>
+                {view.notes.length}
+                <span className="ins-label ins-dd-sub">non-blocking</span>
+              </dd>
             </div>
           </dl>
           <PassDoesNotMean />

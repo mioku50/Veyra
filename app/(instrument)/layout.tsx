@@ -24,9 +24,15 @@ import { instrumentFontVariables } from "./fonts";
 export default function InstrumentLayout({ children }: { children: React.ReactNode }) {
   return (
     <div data-surface="instrument" className={instrumentFontVariables}>
+      {/* The first Tab stop: past the strip and the header to the page itself. */}
+      <a className="ins-skip" href="#content">
+        Skip to content
+      </a>
       <StatusStrip />
       <InstrumentNav />
-      <div className="ins-main">{children}</div>
+      <div className="ins-main" id="content">
+        {children}
+      </div>
       <InstrumentFooter />
     </div>
   );

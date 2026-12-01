@@ -139,39 +139,45 @@ export default async function StateOfArcX402Page() {
                 <dt className="ins-label">
                   Active listings <WindowBadge days={listingsDays} />
                 </dt>
-                <dd data-testid="state-listings">{formatInt(report.overview.listings)}</dd>
-                <span className="ins-idx-sub">across {formatInt(report.overview.distinctHosts)} hosts</span>
+                <dd>
+                  <span data-testid="state-listings">{formatInt(report.overview.listings)}</span>
+                  <span className="ins-idx-sub">across {formatInt(report.overview.distinctHosts)} hosts</span>
+                </dd>
               </div>
               <div>
                 <dt className="ins-label">
                   Unpaid checks <WindowBadge days={checksDays} />
                 </dt>
-                <dd data-testid="state-checks">{formatInt(report.overview.checksInWindow)}</dd>
-                <span className="ins-idx-sub">{formatInt(report.overview.distinctCheckedEndpoints)} distinct endpoints</span>
+                <dd>
+                  <span data-testid="state-checks">{formatInt(report.overview.checksInWindow)}</span>
+                  <span className="ins-idx-sub">{formatInt(report.overview.distinctCheckedEndpoints)} distinct endpoints</span>
+                </dd>
               </div>
               <div>
                 <dt className="ins-label">
                   Valid Arc 402 <WindowBadge days={checksDays} />
                 </dt>
-                <dd data-testid="state-arc-challenge-rate">{rate(report.liveness.arcChallengeRate)}</dd>
-                <span className="ins-idx-sub">
-                  {formatInt(report.liveness.arcChallengeCount)} of {formatInt(report.overview.checksInWindow)} checks
-                </span>
+                <dd>
+                  <span data-testid="state-arc-challenge-rate">{rate(report.liveness.arcChallengeRate)}</span>
+                  <span className="ins-idx-sub">
+                    {formatInt(report.liveness.arcChallengeCount)} of {formatInt(report.overview.checksInWindow)} checks
+                  </span>
+                </dd>
               </div>
               <div>
                 <dt className="ins-label">
                   Median latency <WindowBadge days={checksDays} />
                 </dt>
-                <dd data-testid="state-latency">
-                  {report.latency.medianMs !== null ? `${report.latency.medianMs} ms` : "—"}
+                <dd>
+                  <span data-testid="state-latency">{report.latency.medianMs !== null ? `${report.latency.medianMs} ms` : "—"}</span>
+                  <span className="ins-idx-sub">
+                    {report.latency.source === "arc_offer_checks"
+                      ? `n = ${formatInt(report.latency.sampleSize)} unpaid checks`
+                      : report.latency.source === "x402_endpoint_observations"
+                        ? `fallback: n = ${formatInt(report.latency.sampleSize)} Arc probes`
+                        : "no latency samples yet"}
+                  </span>
                 </dd>
-                <span className="ins-idx-sub">
-                  {report.latency.source === "arc_offer_checks"
-                    ? `n = ${formatInt(report.latency.sampleSize)} unpaid checks`
-                    : report.latency.source === "x402_endpoint_observations"
-                      ? `fallback: n = ${formatInt(report.latency.sampleSize)} Arc probes`
-                      : "no latency samples yet"}
-                </span>
               </div>
             </dl>
             <div className="ins-table-wrap ins-gap" tabIndex={0} role="region" aria-label="Liveness of unpaid checks">
@@ -425,7 +431,7 @@ export default async function StateOfArcX402Page() {
 
       <section className="ins-sec" aria-labelledby="state-colophon-heading">
         <SectionHeader n="05" id="state-colophon-heading" title="Colophon" meta="every figure, its window and its time" />
-        <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Colophon">
+        <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Colophon table">
           <table className="ins-table">
             <thead>
               <tr>

@@ -234,7 +234,7 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
                 setResource(event.target.value);
                 if (missingUrl) setMissingUrl(false);
               }}
-              placeholder={EXAMPLE_RESOURCE}
+              placeholder={`e.g. ${EXAMPLE_RESOURCE}`}
               autoComplete="off"
               spellCheck={false}
               aria-invalid={urlInvalid ? true : undefined}
@@ -277,7 +277,7 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
               inputMode="decimal"
               value={budget}
               onChange={(event) => setBudget(event.target.value)}
-              placeholder={DEFAULT_BUDGET_USDC.toFixed(2)}
+              placeholder={`e.g. ${DEFAULT_BUDGET_USDC.toFixed(2)}`}
               autoComplete="off"
               aria-invalid={budgetInvalid ? true : undefined}
               aria-describedby={budgetInvalid ? `${hintId} ${errorId}` : hintId}

@@ -22,6 +22,7 @@ type Props = { params: Promise<{ resourceKey: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { resourceKey } = await params;
   const offer = await readOffer(resourceKey);
+  if (offer.state === "missing") return { title: "Listing not found", robots: { index: false } };
   if (offer.state !== "found") return { title: "Arc endpoint check", robots: { index: false } };
   const title = `x402 check for ${offer.listing.hostname}`;
   const description = "Arc Mainnet USDC price, payee and HTTP 402 observations from Veyra.";
@@ -88,7 +89,8 @@ export default async function ArcOfferDetail({ params }: Props) {
           ← Index
         </Link>
       </p>
-      <header className="ins-panel ins-face" aria-labelledby="listing-heading">
+      {/* A header inside main has no landmark role, so it takes no aria-labelledby; its h1 names the page. */}
+      <header className="ins-panel ins-face">
         <div className="ins-pbar">
           <span>Listing · Arc Mainnet · USDC</span>
           <span>{listedAt ? `indexed ${listedAt}` : "indexed —"}</span>
@@ -147,7 +149,7 @@ export default async function ArcOfferDetail({ params }: Props) {
             No saved check yet.
           </p>
         ) : (
-          <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Saved unpaid checks">
+          <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Saved unpaid checks table">
             <table className="ins-table">
               <thead>
                 <tr>

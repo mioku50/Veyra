@@ -38,7 +38,8 @@ export function CodeBlock({ code, language, label }: { code: string; language: s
           <span aria-live="polite">{state === "copied" ? "Copied" : state === "failed" ? "Select" : "Copy"}</span>
         </button>
       </div>
-      <pre tabIndex={0} aria-label={label}>
+      {/* Focusable so it can scroll by keyboard, and a region so its name is valid. */}
+      <pre tabIndex={0} role="region" aria-label={label}>
         <code>{code}</code>
       </pre>
     </div>

@@ -60,13 +60,18 @@ export const metadata: Metadata = {
  * live answer.
  */
 /** One index gauge. When the read behind it stopped at the row cap the count
- *  is a lower bound, and the gauge says "at least" above the figure. */
-function CountGauge({ value, lowerBound }: { value: number | null; lowerBound: boolean }) {
-  if (value === null) return <dd>—</dd>;
+ *  is a lower bound, and the gauge says "at least" above the figure. The
+ *  sub-line is part of the description, inside the dd. */
+function CountGauge({ value, lowerBound, sub }: { value: number | null; lowerBound: boolean; sub: string }) {
   return (
     <dd>
-      {lowerBound ? <small className="ins-idx-floor">at least </small> : null}
-      {formatInt(value)}
+      {value === null ? "—" : (
+        <>
+          {lowerBound ? <small className="ins-idx-floor">at least </small> : null}
+          {formatInt(value)}
+        </>
+      )}
+      <span className="ins-idx-sub">{sub}</span>
     </dd>
   );
 }
@@ -207,31 +212,30 @@ export default async function HomePage() {
             <dl className="ins-idx">
               <div>
                 <dt className="ins-label">Arc Mainnet listings</dt>
-                <CountGauge value={index.listings} lowerBound={indexFloor} />
-                <span className="ins-idx-sub">catalogued offers</span>
+                <CountGauge value={index.listings} lowerBound={indexFloor} sub="catalogued offers" />
               </div>
               <div>
                 <dt className="ins-label">Distinct hosts</dt>
-                <CountGauge value={index.hosts} lowerBound={indexFloor} />
-                <span className="ins-idx-sub">hostnames, not operators</span>
+                <CountGauge value={index.hosts} lowerBound={indexFloor} sub="hostnames, not operators" />
               </div>
               <div>
                 <dt className="ins-label">
                   Unpaid checks <WindowBadge days={7} />
                 </dt>
-                <CountGauge value={index.checks7d} lowerBound={indexFloor} />
-                <span className="ins-idx-sub">probes, no payment</span>
+                <CountGauge value={index.checks7d} lowerBound={indexFloor} sub="probes, no payment" />
               </div>
               <div>
                 <dt className="ins-label">
                   Valid Arc challenge <WindowBadge days={7} />
                 </dt>
-                <dd>{index.arcChallengeRate7d !== null ? formatShare(index.arcChallengeRate7d) : "—"}</dd>
-                <span className="ins-idx-sub">
-                  {index.arcChallengeChecks7d !== null && index.checks7d !== null
-                    ? `${formatInt(index.arcChallengeChecks7d)} of ${indexFloor ? "the " : ""}${formatInt(index.checks7d)} checks${indexFloor ? " read" : ""}`
-                    : "not reported"}
-                </span>
+                <dd>
+                  {index.arcChallengeRate7d !== null ? formatShare(index.arcChallengeRate7d) : "—"}
+                  <span className="ins-idx-sub">
+                    {index.arcChallengeChecks7d !== null && index.checks7d !== null
+                      ? `${formatInt(index.arcChallengeChecks7d)} of ${indexFloor ? "the " : ""}${formatInt(index.checks7d)} checks${indexFloor ? " read" : ""}`
+                      : "not reported"}
+                  </span>
+                </dd>
               </div>
             </dl>
             <p className="ins-fine">

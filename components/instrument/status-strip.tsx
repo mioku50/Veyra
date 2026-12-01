@@ -8,7 +8,8 @@ import { formatUtcMinute } from "./format";
 import { VEYRA_IDENTITY } from "./identity";
 
 /**
- * The black faceplate above the header. It states what the instrument is
+ * The black faceplate above the header, an aside so it sits in a landmark
+ * like the rest of the page. It states what the instrument is
  * connected to and when the index was last read; it never states a result.
  * When the index summary cannot be read the strip says so instead of showing
  * a stale or invented time.
@@ -19,7 +20,7 @@ export async function StatusStrip() {
   const live = Boolean(summary && asOf);
 
   return (
-    <div className="ins-strip" role="note" aria-label="Instrument status" data-testid="instrument-status">
+    <aside className="ins-strip" aria-label="Instrument status" data-testid="instrument-status">
       <div className="ins-wrap ins-strip-row">
         <div>
           {live ? <i className="ins-live" aria-hidden="true" /> : null}
@@ -42,6 +43,6 @@ export async function StatusStrip() {
           <span>Checks are unpaid</span> <b>0 USDC per check</b>
         </div>
       </div>
-    </div>
+    </aside>
   );
 }

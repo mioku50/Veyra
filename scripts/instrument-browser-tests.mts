@@ -13,6 +13,8 @@
 
    Covered, at 1440 and 390 px, in light and in dark:
    - no horizontal scroll;
+   - a "Skip to content" link is the first Tab stop and leads past the
+     header;
    - focus ring: every element reached with Tab shows a ring whose colour
      stands out (3:1 or more) from the nearest painted background behind it,
      including links on the faceplates (status strip, footer, readout head);
@@ -389,6 +391,31 @@ function assertOutline(headings: Array<{ level: number; text: string }>, where: 
   }
 }
 
+/** The first Tab stop is "Skip to content", visible once focused, and it
+ *  moves the next Tab stop past the strip and the header. */
+async function skipLink(page: Page, where: string) {
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    window.scrollTo(0, 0);
+  });
+  await page.keyboard.press("Tab");
+  const first = await page.evaluate(() => {
+    const element = document.activeElement as HTMLElement | null;
+    const box = element?.getBoundingClientRect();
+    return { text: element?.textContent?.trim() ?? "", href: element?.getAttribute("href"), width: box?.width ?? 0, height: box?.height ?? 0 };
+  });
+  assert.equal(first.text, "Skip to content", `${where}: the first Tab stop is the skip link`);
+  assert.equal(first.href, "#content");
+  assert(first.height >= MIN_TARGET && first.width >= MIN_TARGET, `${where}: the focused skip link is ${Math.round(first.width)}x${Math.round(first.height)}`);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  const next = await page.evaluate(() => {
+    const element = document.activeElement;
+    return Boolean(element && document.getElementById("content")?.contains(element));
+  });
+  assert(next, `${where}: after the skip link, Tab lands inside the page content`);
+}
+
 async function noHorizontalScroll(page: Page, where: string) {
   const { scroll, client } = await page.evaluate(() => ({
     scroll: document.documentElement.scrollWidth,
@@ -436,6 +463,7 @@ try {
         await load(page, path, status);
         await noHorizontalScroll(page, where);
         const focus = await auditFocus(page, where);
+        if (scheme === "light") await skipLink(page, where);
         if (scheme === "light") {
           const targets = await page.evaluate(targetProbe, MIN_TARGET);
           assert.deepEqual(targets.small, [], `${where}: targets under ${MIN_TARGET}x${MIN_TARGET}`);
@@ -510,15 +538,31 @@ try {
     await load(page, "/");
     const url = page.getByLabel("Target URL");
     assert.equal(await url.inputValue(), "", "the URL field starts empty");
+    // The placeholder is a hint, not a value: it starts with "e.g." and, being
+    // text, keeps 4.5:1 against the field (WCAG 1.4.3).
     const placeholder = await url.evaluate((input) => {
-      const probe = document.createElement("span");
-      probe.style.color = "var(--field)";
-      input.closest("[data-surface]")!.appendChild(probe);
-      const field = getComputedStyle(probe).color;
-      probe.remove();
-      return { placeholder: getComputedStyle(input, "::placeholder").color, field };
+      const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).slice(0, 4).map(Number);
+      const luminance = ([r, g, b]: number[]) => {
+        const channel = (v: number) => {
+          const s = v / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+      };
+      let ground = "rgb(255, 255, 255)";
+      for (let node: Element | null = input; node; node = node.parentElement) {
+        const color = getComputedStyle(node).backgroundColor;
+        if ((rgb(color)[3] ?? 1) > 0 && !/rgba\(0, 0, 0, 0\)|transparent/.test(color)) {
+          ground = color;
+          break;
+        }
+      }
+      const text = getComputedStyle(input, "::placeholder").color;
+      const [hi, lo] = [luminance(rgb(text)), luminance(rgb(ground))].sort((a, b) => b - a);
+      return { text: (input as HTMLInputElement).placeholder, ratio: (hi + 0.05) / (lo + 0.05) };
     });
-    assert.equal(placeholder.placeholder, placeholder.field, "the placeholder takes the field colour");
+    assert(placeholder.text.startsWith("e.g. "), `the placeholder reads as an example: "${placeholder.text}"`);
+    assert(placeholder.ratio >= 4.5, `the placeholder contrast is ${placeholder.ratio.toFixed(2)}:1`);
 
     const run = page.getByRole("button", { name: "Run preflight →", exact: true });
     await run.click();
@@ -547,7 +591,7 @@ try {
     assert.equal(behaviors.at(-1), reducedMotion === "reduce" ? "auto" : "smooth", `result scroll with ${reducedMotion}`);
     assert.deepEqual(requests.blocked, []);
     await context.close();
-    summary.push(`/ with ${reducedMotion}: empty field, hint-coloured placeholder, empty submit offers the example without a request, live readout under "Your readout", scroll ${behaviors.at(-1)}`);
+    summary.push(`/ with ${reducedMotion}: empty field, "e.g." placeholder at ${placeholder.ratio.toFixed(1)}:1, empty submit offers the example without a request, live readout under "Your readout", scroll ${behaviors.at(-1)}`);
   }
 
   /* /check: the method select round-trips and filters, and the table says it scrolls. */
