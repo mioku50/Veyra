@@ -195,6 +195,20 @@ assert.equal(invalidTool.isError, true);
 assert.equal(invalidTool.structuredContent.error.code, "resource_scheme_unsupported");
 assert.equal(invalidTool.structuredContent.preflight, undefined, "input errors carry no preflight");
 
+/* A3-U1: a resource ending in a Unicode space is refused, not trimmed. The
+   agent's fetch would request it percent-encoded into the path, another route.
+   No seller adapter is set, so any probe would fail the test. */
+for (const tool of [tools[0], tools[1]]) {
+  const invisible = await POST(request("tools/call", {
+    name: tool,
+    arguments: { resource: `https://seller.example.test/lookup${String.fromCharCode(0xa0)}`, method: "GET" },
+  }, currentVersion, "198.51.100.4"));
+  const invisibleTool = (await invisible.json()).result;
+  assert.equal(invisibleTool.isError, true, `${tool}: an invisible trailing space is an input error`);
+  assert.equal(invisibleTool.structuredContent?.preflight, undefined);
+  assert.match(JSON.stringify(invisibleTool.content), /invisible space/);
+}
+
 const limitedCaller = "198.51.100.2";
 for (let index = 0; index < 20; index += 1) assert.ok(consumeFreeCall(limitedCaller).allowed);
 const limited = await POST(request("tools/call", { name: tools[2], arguments: {} }, currentVersion, limitedCaller));

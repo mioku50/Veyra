@@ -165,6 +165,21 @@ function isObject(value: unknown): value is Json {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+/**
+ * The URL fetch requested for this input, as the URL parser reads it. Veyra is
+ * asked about that URL, not the text as written: a string that ends in a
+ * Unicode space such as U+00A0 is requested with it percent-encoded into the
+ * path, so the text and the trimmed URL are two different routes.
+ */
+function requestedUrl(input: RequestInfo | URL): string {
+  const raw = input instanceof Request ? input.url : String(input);
+  try {
+    return new URL(raw).href;
+  } catch {
+    return raw;
+  }
+}
+
 function realMethod(input: RequestInfo | URL, init: RequestInit | undefined): string {
   return (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
 }
@@ -601,7 +616,7 @@ export async function guardedFetch(
   const upstream = await fetchFn(input, init);
   if (upstream.status !== 402) return upstream;
 
-  const resource = input instanceof Request ? input.url : String(input);
+  const resource = requestedUrl(input);
   const method = realMethod(input, init);
   const verdictUrl = options.verdictUrl ?? DEFAULT_VEYRA_VERDICT_URL;
   const failMode = options.onVeyraUnavailable ?? "block";

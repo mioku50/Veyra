@@ -836,6 +836,71 @@ test("a trailing slash and a query are probed as given, and the index is read by
     (error: unknown) => error instanceof TrustApiError && error.code === "resource_credentials_unsupported");
 });
 
+test("A3-U1: a resource that ends in a Unicode space is refused, never probed trimmed", async () => {
+  const bareUrl = "https://seller.example.test/quote";
+  const good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+  const evil = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
+  const references = {
+    catalog: { status: "found" as const, payTo: good.toLowerCase(), source: "arc_offer_index" as const },
+    lastCheck: { status: "found" as const, payTo: good.toLowerCase(), priceUsdc: 0.01, source: "arc_offer_checks" as const },
+  };
+  /* The seller answers /quote with the catalogued payee, and any other path,
+     /quote%C2%A0 included, with another payee at 4 USDC. */
+  const requested: string[] = [];
+  const seller = async (url: string) => {
+    requested.push(url);
+    return challenge402([new URL(url).pathname === "/quote" ? arcAccept(good, "10000") : arcAccept(evil, "4000000")]);
+  };
+  const refused = (label: string) => (error: unknown) => {
+    assert(error instanceof TrustApiError, label);
+    assert.equal(error.code, "resource_not_a_url", label);
+    assert.equal(error.status, 400, label);
+    assert.equal(error.preflight, undefined, `${label}: an input error carries no preflight`);
+    return true;
+  };
+  for (const [label, space] of [
+    ["U+00A0", "\u00a0"], ["U+2028", "\u2028"], ["U+3000", "\u3000"], ["U+FEFF", "\ufeff"], ["U+2009", "\u2009"],
+    ["U+00A0 then a space the URL parser strips", "\u00a0 "],
+  ] as const) {
+    const resource = `${bareUrl}${space}`;
+    // trim() would read this as /quote; the fetch an agent sends requests another path.
+    assert.equal(resource.trim(), bareUrl, label);
+    assert.notEqual(new URL(resource).href, bareUrl, label);
+    requested.length = 0;
+    setByoaClientForTesting(fakeDb({}));
+    try {
+      await assert.rejects(verdictFor(seller, { resource, budgetUsdc: 1, arcIndexReference: references }), refused(label));
+    } finally {
+      setByoaClientForTesting(null);
+    }
+    assert.deepEqual(requested, [], `${label}: nothing is probed`);
+    assert.throws(() => normalizeResourceUrl(resource), refused(label));
+    assert.throws(() => probeTargetUrl(resource), refused(label));
+  }
+  // A leading one is refused too (fetch cannot even parse it).
+  assert.throws(() => normalizeResourceUrl(`\u00a0${bareUrl}`), refused("leading U+00A0"));
+
+  // Whitespace the URL parser strips itself changes nothing: the URL probed is the one fetch requests.
+  for (const space of [" ", "\t", "\n", "\r\n", "\u000b"]) {
+    assert.equal(probeTargetUrl(`${bareUrl}${space}`), new URL(`${bareUrl}${space}`).href);
+    assert.equal(probeTargetUrl(`${bareUrl}${space}`), bareUrl);
+    assert.equal(probeTargetUrl(`${space}${bareUrl}`), bareUrl);
+  }
+  // Inside the path a Unicode space is encoded as fetch encodes it, and that URL is probed.
+  const inner = "https://seller.example.test/qu\u00a0ote";
+  assert.equal(probeTargetUrl(inner), new URL(inner).href);
+  requested.length = 0;
+  setByoaClientForTesting(fakeDb({}));
+  try {
+    const out = await verdictFor(seller, { resource: inner, budgetUsdc: 1, arcIndexReference: references });
+    assert.deepEqual([...new Set(requested)], [new URL(inner).href]);
+    assert.equal(out.probedUrl, new URL(inner).href);
+    assert.equal(out.preflight.result, "block", "that path is answered with another payee above the budget");
+  } finally {
+    setByoaClientForTesting(null);
+  }
+});
+
 /* ---- what the public observation table keeps of a pasted URL ---- */
 
 test("a query value pasted into the verdict is never stored in the public observation table", async () => {

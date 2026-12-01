@@ -11,7 +11,7 @@ import { buildTrustApiCatalog } from "../../../lib/x402/trust-api/catalog.ts";
 import { publicVerdict, trustApiError } from "../../../lib/x402/trust-api/http.ts";
 import { loadEndpointObservations } from "../../../lib/x402/trust-api/observations.ts";
 import { callerKey, consumeFreeCall } from "../../../lib/x402/trust-api/rate-limit.ts";
-import { normalizeResourceUrl, resourceKeyFor } from "../../../lib/x402/trust-api/resource.ts";
+import { hasInvisibleEdgeSpace, normalizeResourceUrl, resourceKeyFor } from "../../../lib/x402/trust-api/resource.ts";
 import { computeTrustApiVerdict, TRUST_API_MAX_BUDGET_USDC } from "../../../lib/x402/trust-api/verdict.ts";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,11 @@ export const runtime = "nodejs";
 /* Above veyra_check_endpoint's deadline for the seller (10 s), as on /api/x402/v1/verdict. */
 export const maxDuration = 30;
 
-const resource = z.string().trim().min(1).max(2048).describe("HTTPS x402 resource URL.");
+/* Never trimmed here: trim() also removes Unicode spaces that the URL parser
+   keeps, and the URL checked must be the one the agent's fetch requests. */
+const resource = z.string().min(1).max(2048)
+  .refine((value) => !hasInvisibleEdgeSpace(value), "The resource URL must not start or end with an invisible space.")
+  .describe("HTTPS x402 resource URL.");
 const method = z.enum(["GET", "POST"]);
 const maxHistorySample = 10;
 const originHost = new URL(VEYRA_ORIGIN).hostname;

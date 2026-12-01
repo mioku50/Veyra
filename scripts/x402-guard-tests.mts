@@ -428,6 +428,23 @@ test("a URL with credentials is blocked before Veyra is asked", async () => {
   assert.equal(calls.verdict, 0);
 });
 
+test("A3-U2: Veyra is asked about the URL fetch requested, not the text as written", async () => {
+  const asked: unknown[] = [];
+  const { fetchImpl } = stub(() => v2Response([arcAccept()]), (init) => {
+    asked.push(JSON.parse(String(init?.body)).resource);
+    return Response.json(passVerdict());
+  });
+  // A trailing U+00A0 is percent-encoded into the path that fetch requests; trim() would drop it.
+  for (const input of [`${resource}\u00a0`, new URL(`${resource}\u00a0`), new Request(`${resource}\u00a0`)]) {
+    await guardedFetch(input, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
+  }
+  assert.deepEqual(asked, Array(3).fill(`${resource}%C2%A0`));
+  // A URL the parser cannot read is sent as written, and Veyra refuses it.
+  asked.length = 0;
+  await guardedFetch("not a url", { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
+  assert.deepEqual(asked, ["not a url"]);
+});
+
 test("the caller's abort propagates and is never turned into allow", async () => {
   const controller = new AbortController();
   let verdictSignal: AbortSignal | undefined;

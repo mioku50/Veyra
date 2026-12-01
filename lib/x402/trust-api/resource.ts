@@ -52,6 +52,36 @@ export class TrustApiError extends Error {
   }
 }
 
+/** What the URL parser fetch uses strips from both ends: C0 controls and space. */
+const URL_PARSER_EDGES = /^[\u0000- ]+|[\u0000- ]+$/g;
+
+/**
+ * Whitespace that String.prototype.trim removes and the URL parser keeps: the
+ * Unicode spaces, the line and paragraph separators and the byte order mark.
+ * At an end of a resource the URL parser percent-encodes it into the path or
+ * query, so "https://seller.example/quote\u00a0" is a request for
+ * "/quote%C2%A0", which looks like "/quote" but is another route.
+ */
+const INVISIBLE_EDGE_SPACE = /^[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$/;
+
+/** Whether a resource, once the URL parser has stripped its ends, still starts or ends with such whitespace. */
+export function hasInvisibleEdgeSpace(raw: string): boolean {
+  return INVISIBLE_EDGE_SPACE.test(raw.replace(URL_PARSER_EDGES, ""));
+}
+
+/**
+ * The resource text exactly as given. It is never trimmed in JavaScript: the
+ * URL parser strips what fetch strips, so the URL checked is the URL an
+ * agent's fetch of the same string requests. Whitespace only trim() would
+ * remove is refused instead of being read past.
+ */
+function resourceText(raw: unknown): string {
+  const value = typeof raw === "string" ? raw : "";
+  if (!value.replace(URL_PARSER_EDGES, "")) throw new TrustApiError("resource_required");
+  if (hasInvisibleEdgeSpace(value)) throw new TrustApiError("resource_not_a_url");
+  return value;
+}
+
 /**
  * A resource identity that survives catalog churn.
  *
@@ -62,8 +92,7 @@ export class TrustApiError extends Error {
  * meaningful, so they are sorted.
  */
 export function normalizeResourceUrl(raw: unknown): string {
-  const value = typeof raw === "string" ? raw.trim() : "";
-  if (!value) throw new TrustApiError("resource_required");
+  const value = resourceText(raw);
   let url: URL;
   try {
     url = new URL(value);
@@ -98,11 +127,12 @@ export function normalizeResourceUrl(raw: unknown): string {
  * normalizeResourceUrl is an identity for evidence. It drops a trailing slash
  * and sorts the query, and a probe of that form can reach a different
  * endpoint than the one an agent is about to pay, or none at all when the
- * server redirects between the two forms.
+ * server redirects between the two forms. The text is parsed as given, never
+ * trimmed first (see resourceText).
  */
 export function probeTargetUrl(raw: unknown): string {
   normalizeResourceUrl(raw);
-  const url = new URL(String(raw).trim());
+  const url = new URL(raw as string);
   url.hash = "";
   return url.href;
 }

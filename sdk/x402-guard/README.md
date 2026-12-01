@@ -21,6 +21,8 @@ The guard also blocks, before asking Veyra:
 - `method_unsupported`: the request method is not `GET` or `POST` (Veyra checks only those), or the deprecated `method` option disagrees with the real request method.
 - `resource_credentials_unsupported`: the URL carries `user:password@`.
 
+Veyra is asked about the URL your `fetch` requested, as the URL parser reads it (`new URL(input).href`), not about the text as written. A string that ends in a Unicode space such as U+00A0 is requested with that space percent-encoded into the path, and that path is the one Veyra checks.
+
 And after a pass, when the seller's live `402` does not hold what Veyra evaluated:
 
 - `challenge_mismatch`: no accept matches the evaluated offer, or the `402` carries more than one distinct Arc mainnet USDC offer. An accept whose `amount` and `maxAmountRequired` differ does not match: a v2 client signs one and a v1 client the other. Every amount an accept states must be a plain decimal figure within your `budgetUsdc`.
@@ -85,6 +87,7 @@ The behaviour changes in ways callers of 0.1.0 can notice, so this is a minor re
 - Any `4xx` refusal from Veyra is a block, even with `onVeyraUnavailable: "allow"`, and so is a `5xx` that carries a block preflight (`502 endpoint_unreachable`). 0.1.0 treated refusals as "Veyra unavailable".
 - A security challenge page is reported as `unavailableReason: "security_challenge"`.
 - The real request method is checked. `PUT`, `PATCH`, `DELETE` and `HEAD` are blocked instead of being checked as `GET`.
+- Veyra is asked about the URL `fetch` requested (`new URL(input).href`), not the text as written.
 - The caller's `AbortSignal` is combined with the verdict timeout, which now defaults to 20 seconds (it was 15).
 - `preflight.checks`, `summary`, `offer`, `meaning` and `evaluatedAt` are typed. `VeyraBlockedError` gains `checks`, `status`, `refusalCode` and `unavailableReason`.
 
