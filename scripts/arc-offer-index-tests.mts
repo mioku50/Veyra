@@ -521,3 +521,57 @@ test("a check that got no HTTP answer stores no latency", async () => {
   assert.equal(answered.http_status, 402);
   assert(typeof answered.latency_ms === "number");
 });
+
+test("listArcOfferIndex caches complete pages per filter and never caches failed latest checks", async () => {
+  const calls: StoreCall[] = [];
+  let failChecks = false;
+  setByoaClientForTesting(fakeStore({
+    arc_offer_index: (call) => opsNamed(call, "ilike").some(([, , v]) => v === "%uncached%")
+      ? { data: [pageListing(2, "GET")], error: null }
+      : { data: [pageListing(1, "GET")], error: null },
+    arc_offer_checks: () => failChecks
+      ? { data: null, error: { code: "57014" } }
+      : {
+          data: [{
+            resource_key: pageKey(1),
+            checked_at: "2026-12-01T00:00:00Z",
+            http_status: 402,
+            error_category: "none",
+            arc_challenge: true,
+            live_amount: "100000",
+            live_payee: payee,
+            live_rail: "wallet",
+            drift: [],
+            failed_checks: [],
+          }],
+          error: null,
+        },
+  }, calls));
+  try {
+    const first = await listArcOfferIndex(1, "", { method: "GET" });
+    assert(first && first.latestChecksRead);
+    assert.equal(calls.length, 2);
+
+    // Identical query hits page cache without touching DB.
+    const second = await listArcOfferIndex(1, "", { method: "GET" });
+    assert.deepEqual(second, first);
+    assert.equal(calls.length, 2);
+
+    // Distinct filter queries arc_offer_index, while latest check for pageKey(1) hits checks cache.
+    const distinct = await listArcOfferIndex(1, "", { method: "POST" });
+    assert(distinct && distinct.latestChecksRead);
+    assert.equal(calls.length, 3, "only arc_offer_index queried; latestCheck reused from cache");
+
+    // A failed latest checks read is never cached and retries on the next request.
+    failChecks = true;
+    const degraded = await listArcOfferIndex(2, "uncached", { method: "GET" });
+    assert(degraded && !degraded.latestChecksRead);
+    const callsAfterFailure = calls.length;
+    failChecks = false;
+    const retried = await listArcOfferIndex(2, "uncached", { method: "GET" });
+    assert(retried && retried.latestChecksRead);
+    assert(calls.length > callsAfterFailure, "incomplete page was not cached");
+  } finally {
+    setByoaClientForTesting(null);
+  }
+});

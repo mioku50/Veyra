@@ -304,6 +304,53 @@ export type ArcOfferIndexListOptions = {
 
 const LATEST_CHECK_FIELDS = "resource_key, checked_at, http_status, error_category, arc_challenge, live_amount, live_payee, live_rail, drift, failed_checks";
 const LATEST_CHECKS_LIMIT = 1_000;
+const LATEST_CHECKS_CACHE_TTL_MS = 120_000;
+const LATEST_CHECKS_CACHE_MAX = 500;
+const INDEX_PAGE_CACHE_TTL_MS = 60_000;
+const INDEX_PAGE_CACHE_MAX = 100;
+
+type CachedLatestCheck = { expiresAt: number; value: ArcOfferLatestCheck | null };
+type CachedIndexPage = { expiresAt: number; page: ArcOfferIndexPage };
+
+const latestChecksCacheByDb = new WeakMap<object, Map<string, CachedLatestCheck>>();
+const indexPagesCacheByDb = new WeakMap<object, Map<string, CachedIndexPage>>();
+
+function cacheMapFor<T>(store: WeakMap<object, Map<string, T>>, db: object): Map<string, T> {
+  let map = store.get(db);
+  if (!map) {
+    map = new Map<string, T>();
+    store.set(db, map);
+  }
+  return map;
+}
+
+function setBounded<T>(map: Map<string, T>, key: string, value: T, max: number) {
+  if (map.has(key)) map.delete(key);
+  while (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function cloneIndexPage(page: ArcOfferIndexPage): ArcOfferIndexPage {
+  return {
+    items: page.items.map((item) => ({
+      ...item,
+      sources: [...item.sources],
+      latestCheck: item.latestCheck
+        ? {
+            ...item.latestCheck,
+            drift: [...item.latestCheck.drift],
+            failedChecks: [...item.latestCheck.failedChecks],
+          }
+        : null,
+    })),
+    more: page.more,
+    latestChecksRead: page.latestChecksRead,
+  };
+}
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
@@ -328,6 +375,7 @@ function latestCheckFrom(row: Record<string, unknown>): ArcOfferLatestCheck {
 /**
  * The latest check per listing, in one query: every check of these keys,
  * newest first, keeping the first seen per key. Null when the read failed.
+ * Cached briefly per db instance; failures are never cached.
  */
 async function readLatestChecks(
   db: ReturnType<typeof getByoaClient>,
@@ -335,16 +383,40 @@ async function readLatestChecks(
 ): Promise<Map<string, ArcOfferLatestCheck> | null> {
   const latest = new Map<string, ArcOfferLatestCheck>();
   if (keys.length === 0) return latest;
+  const cache = cacheMapFor(latestChecksCacheByDb, db as object);
+  const now = Date.now();
+  const missingKeys: string[] = [];
+  for (const key of keys) {
+    const entry = cache.get(key);
+    if (entry && entry.expiresAt > now) {
+      if (entry.value) latest.set(key, entry.value);
+    } else {
+      if (entry) cache.delete(key);
+      missingKeys.push(key);
+    }
+  }
+  if (missingKeys.length === 0) return latest;
+
   try {
     const { data, error } = await db.from(CHECKS).select(LATEST_CHECK_FIELDS)
-      .in("resource_key", keys)
+      .in("resource_key", missingKeys)
       .order("checked_at", { ascending: false })
       .limit(LATEST_CHECKS_LIMIT)
       .abortSignal(AbortSignal.timeout(3_000));
     if (error || !Array.isArray(data)) return null;
+    const missingSet = new Set(missingKeys);
+    const fetched = new Map<string, ArcOfferLatestCheck>();
     for (const row of data as Array<Record<string, unknown>>) {
       const key = typeof row.resource_key === "string" ? row.resource_key : null;
-      if (key && keys.includes(key) && !latest.has(key)) latest.set(key, latestCheckFrom(row));
+      if (key && missingSet.has(key) && !fetched.has(key)) {
+        const value = latestCheckFrom(row);
+        fetched.set(key, value);
+        latest.set(key, value);
+      }
+    }
+    const expiresAt = Date.now() + LATEST_CHECKS_CACHE_TTL_MS;
+    for (const key of missingKeys) {
+      setBounded(cache, key, { expiresAt, value: fetched.get(key) ?? null }, LATEST_CHECKS_CACHE_MAX);
     }
     return latest;
   } catch {
@@ -355,6 +427,7 @@ async function readLatestChecks(
 /**
  * One page of the 7-day index, each listing with its latest unpaid check.
  * `options.method` narrows the page to GET or POST listings.
+ * Complete pages (`latestChecksRead: true`) are cached briefly per db instance.
  */
 export async function listArcOfferIndex(
   page: number,
@@ -363,22 +436,35 @@ export async function listArcOfferIndex(
 ): Promise<ArcOfferIndexPage | null> {
   try {
     const db = getByoaClient();
+    const methodFilter = options.method === "GET" || options.method === "POST" ? options.method : "";
+    const pageCache = cacheMapFor(indexPagesCacheByDb, db as object);
+    const cacheKey = `${page}\0${term}\0${methodFilter}`;
+    const cached = pageCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cloneIndexPage(cached.page);
+    }
+    if (cached) pageCache.delete(cacheKey);
+
     let query = db.from(INDEX).select(PUBLIC_FIELDS)
       .gte("listed_at", since(INDEX_WINDOW_MS))
       .order("resource_key", { ascending: true });
     if (term) query = query.ilike("resource", `%${term}%`);
-    if (options.method === "GET" || options.method === "POST") query = query.eq("method", options.method);
+    if (methodFilter) query = query.eq("method", methodFilter);
     const start = (page - 1) * ARC_INDEX_PAGE_SIZE;
     const { data, error } = await query.range(start, start + ARC_INDEX_PAGE_SIZE).abortSignal(AbortSignal.timeout(3_000));
     if (error) return null;
     const rows = (data ?? []) as ArcOfferListing[];
     const listings = rows.slice(0, ARC_INDEX_PAGE_SIZE);
     const latest = await readLatestChecks(db, listings.map((listing) => listing.resource_key));
-    return {
+    const result: ArcOfferIndexPage = {
       items: listings.map((listing) => ({ ...listing, latestCheck: latest?.get(listing.resource_key) ?? null })),
       more: rows.length > ARC_INDEX_PAGE_SIZE,
       latestChecksRead: latest !== null,
     };
+    if (result.latestChecksRead) {
+      setBounded(pageCache, cacheKey, { expiresAt: Date.now() + INDEX_PAGE_CACHE_TTL_MS, page: cloneIndexPage(result) }, INDEX_PAGE_CACHE_MAX);
+    }
+    return result;
   } catch {
     return null;
   }
