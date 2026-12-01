@@ -12,6 +12,10 @@ export const HOME_DESCRIPTION =
 export const HOME_LEDE =
   `Unpaid requests read the live HTTP 402 challenge and check its Arc network, its USDC price against your budget, and its payee against the catalogue and ${BRAND.name}’s saved checks when a record exists. You get PASS or BLOCK, with every condition it evaluated.`;
 
+/** The lede on a phone, so the form and its Run button sit above the fold;
+ *  HOME_LEDE follows the form there, in the details. */
+export const HOME_LEDE_SHORT = "Unpaid requests read the live HTTP 402. You get PASS or BLOCK, with every condition it evaluated.";
+
 export const DEVELOPERS_TITLE = "API & MCP";
 export const DEVELOPERS_DESCRIPTION =
   "Call Veyra's free x402 preflight from your agent: MCP server, REST endpoint and the veyra-trust-guard fetch wrapper, with the full preflight field reference.";

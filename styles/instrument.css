@@ -804,9 +804,35 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   }
 }
 
+/* The short lede and the aside copy of the full one exist for phones only. */
+.ins-lede-short,
+.ins-lede-aside {
+  display: none;
+}
+
 @media (max-width: 759px) {
+  /* Tighter on a phone, with the short lede, so Run sits above the fold. */
   .ins-hero {
-    padding-top: 28px;
+    gap: 24px;
+    padding-top: 20px;
+  }
+
+  .ins-hero h1 {
+    margin: 10px 0 12px;
+  }
+
+  .ins-lede-full {
+    display: none;
+  }
+
+  .ins-lede-short {
+    display: inline;
+  }
+
+  .ins-lede-aside {
+    display: block;
+    margin: 0 0 18px;
+    font-size: 15px;
   }
 
   .ins-steps {

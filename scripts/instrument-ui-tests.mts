@@ -66,7 +66,7 @@ import {
   targetLine,
   verdictSentences,
 } from "../components/instrument/plain-language.ts";
-import { HOME_LEDE } from "../lib/home-metadata.ts";
+import { HOME_LEDE, HOME_LEDE_SHORT } from "../lib/home-metadata.ts";
 import {
   countText,
   coverageLine,
@@ -885,6 +885,11 @@ for (const file of UI_COPY_FILES) {
 assert(!/\bone\b|\bonce\b/i.test(HOME_LEDE), "the home lede does not count requests");
 assert(HOME_LEDE.includes("when a record exists"), "the lede says the payee is compared only when a record exists (copy#4)");
 assert(HOME_LEDE.includes("against your budget"), "the lede says the price is held against the caller's budget (copy#4)");
+// On a phone the short lede keeps Run above the fold, and the full lede follows the form.
+assert(!/\bone\b|\bonce\b/i.test(HOME_LEDE_SHORT) && !FORBIDDEN.test(HOME_LEDE_SHORT), "the phone lede counts nothing and endorses nothing");
+assert(homePage.includes('<span className="ins-lede-short">{HOME_LEDE_SHORT}</span>')
+  && homePage.includes('<p className="ins-lede ins-lede-aside">{HOME_LEDE}</p>'), "a phone shows the short lede and keeps the full one in the details");
+assert(/\.ins-lede-short,\s*\.ins-lede-aside \{\s*display: none;/.test(css), "the phone-only copies are hidden on wide screens");
 assert(MEASURING_LINE.includes("unpaid requests") && !/\bone\b/i.test(MEASURING_LINE));
 assert(homePage.includes("<dt className=\"ins-label\">Probes</dt>") && homePage.includes("<dd>unpaid</dd>"), "spec cell: Probes, unpaid");
 assert(homePage.includes("<b>Probe</b>Unpaid requests, no payment header."), "step 1 has no request count");

@@ -22,8 +22,9 @@
    - tap targets: every standalone target is at least 44 x 44 px. Inline
      links inside a sentence are exempt, as WCAG 2.5.8 exempts inline
      targets; the run lists how many it exempted;
-   - the home page on a phone: the check form starts above the fold, and the
-     header's "Check" lands on the form with its URL field in view;
+   - the home page on a phone: the check form and its Run button sit above
+     the fold, and the header's "Check" lands on the form with its URL field
+     in view;
    - the heading outline (no skipped level), before and after a live check;
    - the check form: empty by default, a placeholder in the hint colour, an
      empty submit that offers the example without running it, an Auto label
@@ -518,6 +519,9 @@ try {
     await load(page, "/");
     const formTop = await page.locator("form.ins-checkform").evaluate((form) => form.getBoundingClientRect().top + window.scrollY);
     assert(formTop < 844, `the check form starts at ${Math.round(formTop)}px on a 390x844 phone (${scheme})`);
+    // Run itself is above the fold too, not only the top of the form.
+    const runBottom = await page.locator("form.ins-checkform button[type=submit]").evaluate((button) => button.getBoundingClientRect().bottom + window.scrollY);
+    assert(runBottom <= 844, `Run preflight ends at ${Math.round(runBottom)}px on a 390x844 phone (${scheme})`);
     const select = await page.getByRole("combobox", { name: "Method", exact: true }).evaluate((node) => {
       const element = node as HTMLSelectElement;
       const style = getComputedStyle(element);
@@ -562,7 +566,7 @@ try {
     assert.deepEqual(requests.verdicts, []);
     assert.deepEqual(requests.blocked, []);
     await context.close();
-    summary.push(`390x844 ${scheme}: form at ${Math.round(formTop)}px; "Check" from the menu and /#check land on the URL field; "${select.text}" fits (${select.width.toFixed(0)} of ${select.room}px)`);
+    summary.push(`390x844 ${scheme}: form at ${Math.round(formTop)}px, Run ends at ${Math.round(runBottom)}px; "Check" from the menu and /#check land on the URL field; "${select.text}" fits (${select.width.toFixed(0)} of ${select.room}px)`);
   }
 
   /* The check form, then a live readout, with and without reduced motion. */

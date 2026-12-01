@@ -27,7 +27,7 @@ import { ARC_INDEX_WINDOW_ROW_CAP } from "@/lib/discovery/arc-offer-index";
 import { getCachedArcOfferIndexSummary } from "@/lib/discovery/arc-offer-summary-cache";
 import { getCachedArcStateReport } from "@/lib/discovery/arc-state-cache";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
-import { HOME_DESCRIPTION, HOME_HEADLINE, HOME_LEDE, HOME_TITLE, SITE_OPEN_GRAPH_IMAGE } from "@/lib/home-metadata";
+import { HOME_DESCRIPTION, HOME_HEADLINE, HOME_LEDE, HOME_LEDE_SHORT, HOME_TITLE, SITE_OPEN_GRAPH_IMAGE } from "@/lib/home-metadata";
 import { TRUST_API_MAX_BUDGET_USDC } from "@/lib/x402/trust-api/verdict";
 
 export const dynamic = "force-dynamic";
@@ -99,13 +99,19 @@ export default async function HomePage() {
           <div className="ins-hero-head">
             <p className="ins-label">§01 — Free x402 preflight · Arc Mainnet</p>
             <h1 id="home-headline">{HOME_HEADLINE}.</h1>
-            <p className="ins-lede">{HOME_LEDE}</p>
+            {/* A phone shows the short lede here and the full one after the form;
+                display:none keeps a screen reader to one of them at a time. */}
+            <p className="ins-lede">
+              <span className="ins-lede-full">{HOME_LEDE}</span>
+              <span className="ins-lede-short">{HOME_LEDE_SHORT}</span>
+            </p>
           </div>
           {/* /#check (the header's "Check") lands on the form and its URL field. */}
           <div className="ins-hero-form" id="check">
             <EndpointChecker maxBudget={TRUST_API_MAX_BUDGET_USDC} />
           </div>
           <div className="ins-hero-aside">
+            <p className="ins-lede ins-lede-aside">{HOME_LEDE}</p>
             <dl className="ins-spec">
               <div>
                 <dt className="ins-label">Cost</dt>
