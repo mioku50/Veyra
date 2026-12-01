@@ -217,8 +217,10 @@ produce the same decision, and it can be audited later.
 Discoverable and payable by the machinery it verifies, at
 [`/.well-known/x402`](https://agent-commerce-six.vercel.app/.well-known/x402). The
 public catalogue lists Arc mainnet only:
-- `verdict`, free: Veyra reads an endpoint's live HTTP 402 once, without paying,
-  and answers with a preflight;
+- `verdict`, free: Veyra reads an endpoint's live HTTP 402 without paying and
+  answers with a preflight. Its requests are unpaid and carry no payment header:
+  usually one to read the 402 and one scored probe, and with no `method` given it
+  tries GET and POST;
 - `arc/history`, what Veyra has observed of an endpoint's Arc mainnet USDC offer,
   at 0.005 USDC;
 - `arc/select`, a ranked choice of sellers for a task, at 0.02 USDC.
@@ -236,7 +238,9 @@ condition, one entry each in a fixed order, as `clear`, `tripped` or `not_report
 (with a reason); `not_reported` is never a pass, and payee comparisons are made only
 when a catalogue or saved-check record exists. `preflight.offer` is the exact Arc
 accept that was evaluated: pay only that one. A refusal that is a fact about the
-seller (422, 502) carries the same preflight, always `block`.
+seller (422, 502) carries the same preflight, always `block`. `granted`, `decision`
+and `alerts` are legacy fields kept for older clients. They are not authoritative
+and can disagree with `preflight`: the answer is `preflight.result`.
 
 ## Arc integration
 

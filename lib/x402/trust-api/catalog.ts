@@ -18,10 +18,10 @@ import { TRUST_API_PRICING } from "./pricing.ts";
  * scripts/arc-trust-api-tests.mts recomputes it, so a change to a price, an
  * accept or a published schema fails the test until both are updated.
  */
-export const TRUST_API_CATALOG_UPDATED_AT = "2026-11-30T00:00:00.000Z";
+export const TRUST_API_CATALOG_UPDATED_AT = "2026-12-01T00:00:00.000Z";
 
 /** SHA-256 of the canonical JSON of catalogContentForHash(catalog). */
-export const TRUST_API_CATALOG_CONTENT_SHA256 = "83b3ec1ac20b5d43e858e2151cd065ca1d2fb8673634f94f08f97efac5f00e4c";
+export const TRUST_API_CATALOG_CONTENT_SHA256 = "62d8e14f9da7e5bbc27f262449080e196e50878f4bd246e430e8a2c4d7e0afb8";
 
 /**
  * The part of the catalogue that lastUpdated vouches for: per item its path,

@@ -80,7 +80,11 @@ export const PREFLIGHT_CHECK_SCHEMA = {
     reference: {
       type: "object",
       properties: {
-        source: { type: "string", enum: PUBLISHED_REFERENCE_SOURCES },
+        source: {
+          type: "string",
+          enum: PUBLISHED_REFERENCE_SOURCES,
+          description: "Payee references come from arc_offer_index (the catalogue) and arc_offer_checks (the saved scheduled checks). x402_endpoint_observations is no longer produced; it stays listed so older answers still validate.",
+        },
         value: { type: ["string", "number"] },
         observedAt: { type: ["string", "null"] },
       },

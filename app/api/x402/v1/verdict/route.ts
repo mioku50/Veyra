@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
          this moment; paid Arc endpoint history adds observed latency, uptime,
          and price or payee changes over time. */
       upgrade: {
-        reason: "A verdict probes the live offer once. Endpoint history returns observed latency, uptime, price and payee changes on Arc mainnet.",
+        reason: "A verdict reads the live offer as it is right now. Endpoint history returns observed latency, uptime, price and payee changes on Arc mainnet.",
         endpoint: ARC_TRUST_API.history.path,
         priceUsdc: ARC_TRUST_API.history.priceUsdc,
         network: ARC_MAINNET_NETWORK,
