@@ -8,7 +8,7 @@ import { PREFLIGHT_PASS_DISCLAIMER } from "@/lib/x402/trust-api/preflight";
  * Whether veyra-trust-guard 0.2.0 is on npm. npm serves only 0.0.0-stage and
  * 0.1.0 until the owner publishes it; set this to true in the same change.
  */
-const GUARD_0_2_0_ON_NPM = false;
+const GUARD_0_2_0_ON_NPM = true;
 
 export function GET() {
   const origin = VEYRA_ORIGIN;

@@ -49,7 +49,7 @@ export const GUARD_INSTALL = `npm install veyra-trust-guard@^${GUARD_MIN_VERSION
  * same flag (GUARD_0_2_0_ON_NPM); the instrument tests check that they agree.
  * Set both to true in the change that follows the publish.
  */
-export const GUARD_PUBLISHED = false;
+export const GUARD_PUBLISHED = true;
 export const GUARD_NOT_PUBLISHED_NOTE =
   `${GUARD_MIN_VERSION} is not on npm yet, so this pinned install fails until it is published.`;
 export const GUARD_OLD_VERSION_WARNING =
