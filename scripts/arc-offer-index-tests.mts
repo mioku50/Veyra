@@ -510,3 +510,14 @@ test("the 7-day summary flags a read that stopped at the row cap instead of cutt
     setByoaClientForTesting(null);
   }
 });
+
+test("a check that got no HTTP answer stores no latency", async () => {
+  const timeout = await checkArcListing(listing, {
+    now, fetchImpl: async () => { throw new Error("connect timeout"); },
+  });
+  assert.equal(timeout.http_status, null);
+  assert.equal(timeout.latency_ms, null, "the time to failure is not a response time");
+  const answered = await checkArcListing(listing, { now, fetchImpl: async () => challenge([accept]) });
+  assert.equal(answered.http_status, 402);
+  assert(typeof answered.latency_ms === "number");
+});

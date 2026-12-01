@@ -430,3 +430,37 @@ test("a stored month is never overwritten, and a backdated run cannot write one"
   assert.match(run.stderr, /only with --dry-run/);
   assert.equal(run.stdout, "");
 });
+
+test("median latency counts only checks that got an HTTP answer", () => {
+  const at = (day: number) => `2026-11-${String(day).padStart(2, "0")}T10:00:00.000Z`;
+  const failed = (day: number, latency: number): ArcStateCheckRow => ({
+    resource_key: keyOne, checked_at: at(day), http_status: null, arc_challenge: false,
+    live_amount: null, live_payee: null, drift: [], latency_ms: latency,
+  });
+  // A window of timeouts only: the time to failure is not a response time.
+  const onlyFailures = computeArcStateReport({
+    snapshotAt: new Date("2026-11-24T12:00:00.000Z"), listings,
+    checks: [failed(1, 4_800), failed(2, 5_000), failed(3, 4_900)],
+  });
+  assert.deepEqual(onlyFailures.latency, { medianMs: null, sampleSize: 0, source: "none" });
+
+  const mixed = computeArcStateReport({
+    snapshotAt: new Date("2026-11-24T12:00:00.000Z"), listings,
+    checks: [failed(1, 4_800), failed(2, 5_000), { ...failed(3, 120), http_status: 402 }, { ...failed(4, 80), http_status: 200 }],
+  });
+  assert.deepEqual(mixed.latency, { medianMs: 100, sampleSize: 2, source: "arc_offer_checks" });
+
+  // With no answered check in the window, the fallback (already filtered by the query) is used.
+  const fallback = computeArcStateReport({
+    snapshotAt: new Date("2026-11-24T12:00:00.000Z"), listings,
+    checks: [failed(1, 4_800)], fallbackLatenciesMs: [300, 500],
+  });
+  assert.deepEqual(fallback.latency, { medianMs: 400, sampleSize: 2, source: "x402_endpoint_observations" });
+  assert.ok(fallback.methodology.limitations.some((line) => /only checks that received an HTTP response/.test(line)));
+
+  const reader = readFileSync(resolve(REPO_ROOT, "lib/discovery/arc-state.ts"), "utf8");
+  assert.match(reader, /\.not\("latency_ms", "is", null\)\s*\.not\("http_status", "is", null\)/, "the fallback read skips failed fetches");
+  const sql = readFileSync(resolve(REPO_ROOT, ARC_STATE_SQL_PATH), "utf8");
+  assert.match(sql, /WHERE latency_ms IS NOT NULL AND latency_ms >= 0 AND http_status IS NOT NULL/, "the SQL check latency skips failed fetches");
+  assert.match(sql, /AND o\.http_status IS NOT NULL/, "the SQL fallback latency skips failed fetches");
+});

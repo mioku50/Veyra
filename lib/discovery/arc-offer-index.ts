@@ -172,7 +172,8 @@ export async function checkArcListing(
     listed_payee: listing.listed_payee,
     drift,
     failed_checks: failedChecks,
-    latency_ms: probe.latencyMs !== null && Number.isFinite(probe.latencyMs) && probe.latencyMs >= 0
+    // Without an HTTP answer the probe timed only the failure, not a response.
+    latency_ms: probe.httpStatus !== null && probe.latencyMs !== null && Number.isFinite(probe.latencyMs) && probe.latencyMs >= 0
       ? Math.round(probe.latencyMs)
       : null,
   };

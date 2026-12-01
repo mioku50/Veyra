@@ -162,7 +162,8 @@ check_latency AS (
     COUNT(*)::integer AS sample_size,
     ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms))::numeric, 1) AS median_ms
   FROM checks_window
-  WHERE latency_ms IS NOT NULL AND latency_ms >= 0
+  -- A check with no HTTP answer timed only its failure, not a response.
+  WHERE latency_ms IS NOT NULL AND latency_ms >= 0 AND http_status IS NOT NULL
 ),
 fallback_latency AS (
   SELECT
@@ -173,6 +174,7 @@ fallback_latency AS (
   WHERE o.network = 'eip155:5042'
     AND o.latency_ms IS NOT NULL
     AND o.latency_ms >= 0
+    AND o.http_status IS NOT NULL
     AND o.probed_at >= w.checks_cutoff
     AND o.probed_at <= w.snapshot_at
 )

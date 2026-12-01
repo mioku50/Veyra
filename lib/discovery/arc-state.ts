@@ -237,12 +237,23 @@ export function buildArcStateMethodology(): ArcStateReport["methodology"] {
       "Unpaid checks run on a leased queue capped at 72 endpoints per batch and 24 endpoints per host per batch, on a 72-hour recheck interval.",
       "Catalog drift measures divergence between catalogued payment terms and live HTTP 402 responses; it can reflect stale catalog metadata as well as endpoint changes.",
       "Per-check latency on arc_offer_checks was introduced in November 2026; when that window column has zero samples, median latency falls back transparently to Arc Mainnet probes in x402_endpoint_observations.",
+      "Median latency counts only checks that received an HTTP response. A timeout or refused connection records the time to failure, not a response time, and is left out.",
       "A host is not an operator: one operator can run many hosts and rotate payees across them, so payee drift is broken down by payee pair as well as counted per check.",
       "Only aggregates are stored. Checks older than 30 days are deleted and listings are overwritten when they change, so these figures cannot be recomputed from the tables later.",
     ],
     sqlQueryPath: ARC_STATE_SQL_PATH,
     sqlQueryUrl: ARC_STATE_SQL_GITHUB_URL,
   };
+}
+
+/**
+ * A check's latency is a response time only when the endpoint answered. A
+ * timeout or a refused connection records the time to failure instead, which
+ * would read as a slow response.
+ */
+function hasResponseLatency(check: ArcStateCheckRow): check is ArcStateCheckRow & { latency_ms: number } {
+  return check.http_status !== null
+    && typeof check.latency_ms === "number" && Number.isFinite(check.latency_ms) && check.latency_ms >= 0;
 }
 
 export function computeArcStateReport(input: {
@@ -347,9 +358,7 @@ export function computeArcStateReport(input: {
     if (drift.includes("price_changed")) priceChangedCount += 1;
     if (drift.includes("rail_changed")) railChangedCount += 1;
 
-    if (typeof check.latency_ms === "number" && Number.isFinite(check.latency_ms) && check.latency_ms >= 0) {
-      checkLatencies.push(check.latency_ms);
-    }
+    if (hasResponseLatency(check)) checkLatencies.push(check.latency_ms);
   }
 
   let endpointsWithMultipleChecks = 0;
@@ -680,9 +689,7 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
     }
     if (checksResult.error) return null;
 
-    const hasCheckLatencies = checksResult.rows.some(
-      (check) => typeof check.latency_ms === "number" && Number.isFinite(check.latency_ms) && check.latency_ms >= 0,
-    );
+    const hasCheckLatencies = checksResult.rows.some(hasResponseLatency);
 
     let fallbackLatenciesMs: number[] = [];
     if (!hasCheckLatencies) {
@@ -691,6 +698,7 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
           .select("latency_ms")
           .eq("network", ARC_MAINNET_NETWORK)
           .not("latency_ms", "is", null)
+          .not("http_status", "is", null)
           .gte("probed_at", checksCutoff)
           .lte("probed_at", snapshotIso)
           .order("probed_at", { ascending: false })
