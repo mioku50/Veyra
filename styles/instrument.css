@@ -2322,10 +2322,11 @@ ul.ins-prose {
   letter-spacing: inherit;
 }
 
-/* Index search */
+/* Index search: query, method (on /check) and the button on one row; stacked
+   below 900px. The third column is empty when a form has no method cell. */
 .ins-search {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   margin-bottom: 20px;
 }
 
@@ -2333,10 +2334,32 @@ ul.ins-prose {
   border-bottom: 0;
 }
 
+.ins-search .ins-f-url {
+  grid-column: auto;
+  border-right: 1px solid var(--rule);
+}
+
+.ins-search-method {
+  min-width: 150px;
+}
+
 .ins-search-run {
   display: flex;
   align-items: center;
   padding: 12px 14px;
+}
+
+/* "scrolls →" above a wide table, only where the table is wider than the screen. */
+.ins-scroll-hint {
+  display: none;
+  margin: 0 0 6px;
+  text-align: right;
+}
+
+@media (max-width: 759px) {
+  .ins-scroll-hint {
+    display: block;
+  }
 }
 
 .ins-row-link {

@@ -20,11 +20,20 @@ export const metadata: Metadata = {
   openGraph: { title, description, url: `${VEYRA_ORIGIN}/check`, images: [SITE_OPEN_GRAPH_IMAGE] },
 };
 
-type SearchParams = Promise<{ q?: string | string[]; page?: string | string[] }>;
+type SearchParams = Promise<{ q?: string | string[]; page?: string | string[]; method?: string | string[] }>;
 
-function pageHref(term: string, page: number) {
+type MethodFilter = "" | "GET" | "POST";
+
+/** ?method= as the search form sends it: GET, POST, or empty for all. */
+function readMethod(value: string | string[] | undefined): MethodFilter {
+  const raw = typeof value === "string" ? value.trim().toUpperCase() : "";
+  return raw === "GET" || raw === "POST" ? raw : "";
+}
+
+function pageHref(term: string, page: number, method: MethodFilter) {
   const params = new URLSearchParams();
   if (term) params.set("q", term);
+  if (method) params.set("method", method);
   if (page > 1) params.set("page", String(page));
   return params.size ? `/check?${params}` : "/check";
 }
@@ -79,6 +88,11 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
   const term = candidate.replace(/[^a-zA-Z0-9.:/ -]/g, "");
   const page = typeof search.page === "string" && /^\d{1,3}$/.test(search.page)
     ? Math.max(1, Number(search.page)) : 1;
+  // The method choice round-trips through the URL and the page links. The
+  // index query does not take it yet (lib/discovery/arc-offer-index.ts gains
+  // the option on the safety track; the integration step passes it through),
+  // so nothing on this page may say the list is filtered by method.
+  const method = readMethod(search.method);
   const index = await listArcOfferIndex(page, term);
 
   return (
@@ -104,6 +118,19 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
             <span className="ins-label">Search by host or path</span>
             <input name="q" defaultValue={term} type="search" maxLength={120} autoComplete="off" spellCheck={false} />
           </label>
+          <label className="ins-f ins-search-method">
+            <span className="ins-label">Method</span>
+            <span className="ins-f-select">
+              <select name="method" defaultValue={method}>
+                <option value="">All</option>
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+              </select>
+              <svg className="ins-chev" width="12" height="8" viewBox="0 0 12 8" aria-hidden="true">
+                <path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              </svg>
+            </span>
+          </label>
           <div className="ins-search-run">
             <button type="submit" className="ins-btn">
               Search
@@ -120,50 +147,56 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
             {term ? "No indexed endpoints matched your search." : "There are no endpoints on this page yet."}
           </p>
         ) : (
-          <div className="ins-table-wrap ins-idx-table" tabIndex={0} role="region" aria-label="Arc Mainnet x402 listings">
-            <table className="ins-table">
-              <thead>
-                <tr>
-                  <th scope="col">Host and path</th>
-                  <th scope="col">Method</th>
-                  <th scope="col" className="ins-num">Listed, USDC</th>
-                  <th scope="col">Last check</th>
-                  <th scope="col">Last result</th>
-                </tr>
-              </thead>
-              <tbody>
-                {index.items.map((item) => {
-                  const latest = readLatestCheck(item);
-                  const lastChecked = formatUtcMinute(latest?.checkedAt ?? item.last_checked_at ?? null);
-                  return (
-                    <tr key={item.resource_key}>
-                      <td>
-                        <Link href={`/check/${item.resource_key}`} className="ins-link ins-row-link">
-                          <b>{item.hostname}</b>
-                          <span>{pathOf(item.resource)}</span>
-                        </Link>
-                      </td>
-                      <td>{item.method}</td>
-                      <td className="ins-num">{listedPrice(item.listed_amount)}</td>
-                      <td>{lastChecked ?? "awaiting first check"}</td>
-                      <td>{lastResult(latest)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <>
+            {/* On a phone the last columns sit off-screen inside the region. */}
+            <p className="ins-label ins-scroll-hint" aria-hidden="true">
+              scrolls →
+            </p>
+            <div className="ins-table-wrap ins-idx-table" tabIndex={0} role="region" aria-label="Arc Mainnet x402 listings">
+              <table className="ins-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Host and path</th>
+                    <th scope="col">Method</th>
+                    <th scope="col" className="ins-num">Listed, USDC</th>
+                    <th scope="col">Last check</th>
+                    <th scope="col">Last result</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {index.items.map((item) => {
+                    const latest = readLatestCheck(item);
+                    const lastChecked = formatUtcMinute(latest?.checkedAt ?? item.last_checked_at ?? null);
+                    return (
+                      <tr key={item.resource_key}>
+                        <td>
+                          <Link href={`/check/${item.resource_key}`} className="ins-link ins-row-link">
+                            <b>{item.hostname}</b>
+                            <span>{pathOf(item.resource)}</span>
+                          </Link>
+                        </td>
+                        <td>{item.method}</td>
+                        <td className="ins-num">{listedPrice(item.listed_amount)}</td>
+                        <td>{lastChecked ?? "awaiting first check"}</td>
+                        <td>{lastResult(latest)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         {(page > 1 || index?.more) && (
           <nav aria-label="Endpoint pages" className="ins-lrow">
             {page > 1 && (
-              <Link href={pageHref(term, page - 1)} className="ins-link ins-tap">
+              <Link href={pageHref(term, page - 1, method)} className="ins-link ins-tap">
                 ← Previous page
               </Link>
             )}
             {index?.more && page < 999 && (
-              <Link href={pageHref(term, page + 1)} className="ins-link ins-tap">
+              <Link href={pageHref(term, page + 1, method)} className="ins-link ins-tap">
                 Next page →
               </Link>
             )}
