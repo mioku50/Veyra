@@ -327,13 +327,23 @@ test("live and stored figures are labelled apart", () => {
   assert.match(writer, /payload: \{ \.\.\.report, kind: "snapshot" \}/, "a stored month is written as a snapshot");
 });
 
-test("/state and /state.json read one cached object", () => {
+test("/state and /state.json build the payload through one function and one report cache key", () => {
   const cache = readFileSync(resolve(REPO_ROOT, "lib/discovery/arc-state-cache.ts"), "utf8");
   assert.match(cache, /export async function getCachedArcStateReport\(\)[^{]*\{\s*return getCachedArcStatePayload\(\);\s*\}/);
-  assert.equal((cache.match(/unstable_cache\(/g) ?? []).length, 1, "one cache entry");
+  assert.equal((cache.match(/unstable_cache\(/g) ?? []).length, 1, "one cache function and key for the report");
+  assert.doesNotMatch(cache, /can never show two different readings/, "the comment claims only what one cache key gives");
   const route = readFileSync(resolve(REPO_ROOT, "app/state.json/route.ts"), "utf8");
   assert.match(route, /getCachedArcStatePayload\(\)/);
   assert.match(route, /readArcStateSnapshot\(month\)/);
+
+  /* A failed 7-day read is never cached as index7d:null: the 7-day figures
+     come from the home page's summary entry, whose loader throws on a failed
+     read so the last good summary stays in the cache. */
+  assert.doesNotMatch(cache, /readArcOfferIndexSummary\([^)]*\)\.catch\(\(\) => null\)/);
+  assert.match(cache, /getCachedArcOfferIndexSummary\(\)/);
+  assert.match(cache, /index7d: index7dFromSummary\(summary\)/);
+  const summaryCache = readFileSync(resolve(REPO_ROOT, "lib/discovery/arc-offer-summary-cache.ts"), "utf8");
+  assert.match(summaryCache, /if \(!summary\) throw new Error\("arc_offer_index_summary_unavailable"\)/);
 
   assert.equal(index7dFromSummary(null), null);
   assert.deepEqual(index7dFromSummary({
