@@ -135,31 +135,53 @@ export type ObservedAccept = {
 };
 
 /**
+ * A seller-written field, read only when it is text. Anything else reads as
+ * "", which no check accepts. String() is never called on a seller value: a
+ * list would read as its first entry (["eip155:5042"] as "eip155:5042"), so an
+ * accept could be scored on a network the offer census does not count, and an
+ * object whose toString is not a function makes String() throw.
+ */
+export function sellerText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** maxTimeoutSeconds from a JSON number or plain decimal text, else null. */
+function sellerSeconds(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return /^\d{1,15}(\.\d{1,6})?$/.test(trimmed) ? Number(trimmed) : null;
+}
+
+/**
  * Reads one accept. `options.x402Version` is the version its challenge
  * declares: v1 clients sign maxAmountRequired, v2 clients amount. When an
  * accept states both and they differ it is priced at the larger figure, never
  * the smaller (see acceptPriceAtomic); the public preflight blocks it anyway.
  * Takes an options object, so `accepts.map(readAccept)` stays harmless.
+ *
+ * scheme, network, asset and payTo are read only from strings (see
+ * sellerText), so an accept that writes one of them any other way is never
+ * scored, and no seller value can make this throw.
  */
 export function readAccept(raw: Record<string, unknown>, options?: { x402Version?: number | null }): ObservedAccept {
-  const scheme = String(raw.scheme ?? "");
+  const scheme = sellerText(raw.scheme);
   const x402Version = typeof options === "object" && options !== null ? options.x402Version ?? null : null;
   const priced = acceptPriceAtomic(raw, x402Version);
   const stated = readAcceptAmount(raw, x402Version);
   const amountAtomic = priced ?? (stated.readable ? stated.atomic : "");
-  const timeout = Number(raw.maxTimeoutSeconds);
   const extra = (raw.extra && typeof raw.extra === "object")
     ? raw.extra as Record<string, unknown>
     : {};
   return {
     scheme,
-    network: String(raw.network ?? ""),
-    asset: String(raw.asset ?? ""),
-    payTo: String(raw.payTo ?? ""),
+    network: sellerText(raw.network),
+    asset: sellerText(raw.asset),
+    payTo: sellerText(raw.payTo),
     amountAtomic,
     priceUsdc: priced === null ? null : atomicToUsdc(priced),
-    maxTimeoutSeconds: Number.isFinite(timeout) ? timeout : null,
-    gatewayBatched: /gateway/i.test(scheme) || /gateway/i.test(String(extra.name ?? "")),
+    maxTimeoutSeconds: sellerSeconds(raw.maxTimeoutSeconds),
+    gatewayBatched: /gateway/i.test(scheme) || /gateway/i.test(sellerText(extra.name)),
   };
 }
 

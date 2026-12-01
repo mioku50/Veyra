@@ -1,6 +1,10 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { x402Client, x402HTTPClient } from "@x402/core/client";
+import { toClientEvmSigner } from "@x402/evm";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { setByoaClientForTesting } from "../lib/byoa/service.ts";
 import { hashCanonical } from "../lib/counterparty-selection/canonical.ts";
 import type { MarketplaceSelection } from "../lib/counterparty-selection/marketplace.ts";
@@ -22,7 +26,7 @@ import {
 } from "../lib/x402/trust-api/preflight.ts";
 import { acceptPriceAtomic, readAcceptAmount } from "../lib/providers/x402-probe.ts";
 import { publicVerdict } from "../lib/x402/trust-api/http.ts";
-import { isArcMainnetNetwork } from "../lib/x402/trust-api/public-probe.ts";
+import { clientReadText, isArcMainnetNetwork } from "../lib/x402/trust-api/public-probe.ts";
 import { normalizeResourceUrl, probeTargetUrl, readAccept, resourceKeyFor, TrustApiError } from "../lib/x402/trust-api/resource.ts";
 import { redactResourceUrl } from "../lib/x402/trust-api/observations.ts";
 import { computeTrustApiVerdict } from "../lib/x402/trust-api/verdict.ts";
@@ -1079,8 +1083,146 @@ test("seller-written text is described, not repeated, and a detail names at most
 });
 
 test("a network is Arc mainnet when an x402 client would read it as chain 5042", () => {
-  for (const network of ["eip155:5042", " EIP155:5042 ", "eip155:05042"]) assert.equal(isArcMainnetNetwork(network), true, network);
+  for (const network of ["eip155:5042", " EIP155:5042 ", "eip155:05042", "eip155:5042\nx"]) assert.equal(isArcMainnetNetwork(network), true, network);
   for (const network of ["eip155:5042002", "eip155:50420", "arc", "arc-testnet", "base", 5042, null]) {
     assert.equal(isArcMainnetNetwork(network), false, String(network));
   }
+});
+
+/* ---- seller fields are read as written, never coerced ---- */
+
+test("readAccept reads scheme, network, asset and payTo only from strings, and no seller value makes it throw", () => {
+  const listed = readAccept({ ...arcAccept(payToA, "100000"), network: [ARC_MAINNET_NETWORK], scheme: ["exact"], asset: [arcUsdc], payTo: [payToA] });
+  assert.deepEqual(
+    [listed.network, listed.scheme, listed.asset, listed.payTo],
+    ["", "", "", ""],
+    "a list is never read as its first entry",
+  );
+  const poison = { toString: 1 };
+  for (const field of ["scheme", "network", "asset", "payTo", "amount", "maxAmountRequired", "maxTimeoutSeconds", "extra"]) {
+    assert.doesNotThrow(() => readAccept({ ...arcAccept(payToA, "100000"), [field]: poison }), field);
+  }
+  assert.doesNotThrow(() => readAccept({ ...arcAccept(payToA, "100000"), extra: { name: poison } }));
+  assert.equal(readAccept({ ...arcAccept(payToA, "100000"), maxTimeoutSeconds: "60" }).maxTimeoutSeconds, 60);
+  assert.equal(readAccept({ ...arcAccept(payToA, "100000"), maxTimeoutSeconds: [60] }).maxTimeoutSeconds, null);
+  assert.equal(readAccept({ ...arcAccept(payToA, "100000"), maxTimeoutSeconds: null }).maxTimeoutSeconds, null);
+});
+
+test("clientReadText reads a seller value the way a JavaScript client coerces it, without calling it", () => {
+  assert.equal(clientReadText(ARC_MAINNET_NETWORK), ARC_MAINNET_NETWORK);
+  assert.equal(clientReadText([ARC_MAINNET_NETWORK]), ARC_MAINNET_NETWORK);
+  assert.equal(clientReadText([[ARC_MAINNET_NETWORK]]), ARC_MAINNET_NETWORK);
+  assert.equal(clientReadText([ARC_MAINNET_NETWORK, null, 1]), `${ARC_MAINNET_NETWORK},,1`);
+  assert.equal(clientReadText({}), "[object Object]");
+  assert.equal(clientReadText({ toString: 1 }), null, "String() would throw on it");
+  assert.equal(clientReadText([{ toString: "x" }]), null);
+  for (const network of [[ARC_MAINNET_NETWORK], [[ARC_MAINNET_NETWORK]], [`${ARC_MAINNET_NETWORK}`, "x"]]) {
+    assert.equal(isArcMainnetNetwork(clientReadText(network)), true, JSON.stringify(network));
+  }
+});
+
+test("R2-S1: an Arc accept whose network is a list is never scored, and it still counts as an offer", async () => {
+  // A stock client coerces ["eip155:5042"] to Arc; its default selector takes accepts[0].
+  const listed = { ...arcAccept(payToA, "99999"), network: [ARC_MAINNET_NETWORK] };
+  for (const [label, accepts] of [
+    ["list second", [arcAccept(payTo9, "100000"), listed]],
+    ["list first", [listed, arcAccept(payTo9, "100000")]],
+  ] as Array<[string, Array<Record<string, unknown>>]>) {
+    const out = await quietVerdict(async () => challenge402(accepts));
+    assertPreflightInvariants(out.preflight, label);
+    assert.equal(out.preflight.result, "block", label);
+    assert.equal(out.preflight.offer?.payTo, payTo9, `${label}: only the string-network accept is scored`);
+    assert.equal(statusOf(out.preflight, "multiple_arc_offers"), "tripped", label);
+    assert.equal(offersSignal(out.preflight).meta?.offers, 2, label);
+  }
+  // Alone, an accept with a list network leaves nothing to score: a refusal, not a pass.
+  setByoaClientForTesting(fakeDb({}));
+  try {
+    await assert.rejects(verdictFor(async () => challenge402([listed])), (error: unknown) => {
+      assert(error instanceof TrustApiError);
+      assert.equal(error.code, "arc_mainnet_not_offered");
+      assert.equal(error.preflight?.result, "block");
+      return true;
+    });
+  } finally {
+    setByoaClientForTesting(null);
+  }
+});
+
+/* ---- property: whatever the server passes, a stock x402 client signs that offer or nothing ---- */
+
+const stockClient = (() => {
+  const account = privateKeyToAccount(generatePrivateKey());
+  const signer = toClientEvmSigner(account, { readContract: async () => { throw new Error("offline"); } });
+  return new x402HTTPClient(registerExactEvmScheme(new x402Client(), { signer }));
+})();
+
+/** What the stock @x402/core + @x402/evm client signs for a 402, or null when it cannot sign. */
+async function stockSigns(reply: Response): Promise<{ to: string; value: string } | null> {
+  try {
+    const text = await reply.clone().text();
+    let body: unknown;
+    try { body = JSON.parse(text); } catch { body = undefined; }
+    const required = stockClient.getPaymentRequiredResponse((name: string) => reply.headers.get(name), body);
+    const payload = await stockClient.createPaymentPayload(required);
+    const signed = (payload.payload as Record<string, Record<string, unknown> | undefined>).authorization
+      ?? (payload.payload as Record<string, Record<string, unknown> | undefined>).permit2Authorization;
+    const witness = signed?.witness as Record<string, unknown> | undefined;
+    const permitted = signed?.permitted as Record<string, unknown> | undefined;
+    return { to: String(signed?.to ?? witness?.to).toLowerCase(), value: String(signed?.value ?? permitted?.amount) };
+  } catch {
+    return null;
+  }
+}
+
+test("R2-F1: when the verdict passes, the stock x402 client on the same 402 signs that offer or nothing", async () => {
+  const good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+  const evil = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
+  const references = {
+    catalog: { status: "found" as const, payTo: good.toLowerCase(), source: "arc_offer_index" as const },
+    lastCheck: { status: "found" as const, payTo: good.toLowerCase(), priceUsdc: 0.1, source: "arc_offer_checks" as const },
+  };
+  const base = (payTo: unknown, amount: unknown) => ({
+    scheme: "exact", network: ARC_MAINNET_NETWORK, asset: arcUsdc, payTo, amount, maxTimeoutSeconds: 60, extra: { name: "USDC", version: "2" },
+  });
+  const evilNetworks: unknown[] = [ARC_MAINNET_NETWORK, "eip155:05042", "eip155:5042 ", "eip155:5042:z", "eip155:+5042", "eip155: 5042", "eip155:5042.9"];
+  const evilAmounts: unknown[] = ["100000", "0x186a0", "0o303240", " 100000", "+100000", 100000, "0100000"];
+  const goodShapes: Array<[string, Record<string, unknown>]> = [
+    ["plain", {}],
+    ["network list", { network: [ARC_MAINNET_NETWORK] }],
+    ["network nested list", { network: [[ARC_MAINNET_NETWORK]] }],
+    ["scheme list", { scheme: ["exact"] }],
+    ["asset list", { asset: [arcUsdc] }],
+    ["payTo list", { payTo: [good] }],
+    ["network upper case", { network: "EIP155:5042" }],
+    ["amount as a number", { amount: 99999 }],
+    ["permit2", { extra: { name: "USDC", version: "2", assetTransferMethod: "permit2" } }],
+  ];
+  const violations: string[] = [];
+  let cases = 0;
+  setByoaClientForTesting(fakeDb({}));
+  try {
+    for (const [shape, overrides] of goodShapes) {
+      for (const network of evilNetworks) for (const amount of evilAmounts) for (const payTo of [evil, evil.toLowerCase()]) {
+        const accepts = [{ ...base(payTo, amount), network }, { ...base(good, "99999"), ...overrides }];
+        cases += 1;
+        let preflight: VerdictPreflight;
+        try {
+          preflight = (await verdictFor(async () => challenge402(accepts), { arcIndexReference: references })).preflight;
+        } catch (error) {
+          if (error instanceof TrustApiError) continue;
+          throw error;
+        }
+        if (preflight.result !== "pass") continue;
+        const signed = await stockSigns(challenge402(accepts));
+        if (signed && (signed.to !== preflight.offer?.payTo || BigInt(signed.value) !== BigInt(preflight.offer?.amountAtomic ?? "-1"))) {
+          violations.push(`${shape} | ${JSON.stringify(network)} ${JSON.stringify(amount)}: pass for ${preflight.offer?.payTo}/${preflight.offer?.amountAtomic}, stock client signs ${signed.to}/${signed.value}`);
+        }
+      }
+    }
+  } finally {
+    setByoaClientForTesting(null);
+  }
+  assert.equal(cases, goodShapes.length * evilNetworks.length * evilAmounts.length * 2);
+  assert.deepEqual(violations.slice(0, 5), [], `${violations.length} of ${cases} cases`);
 });

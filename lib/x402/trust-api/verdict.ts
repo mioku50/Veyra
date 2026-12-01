@@ -753,8 +753,16 @@ export async function computeTrustApiVerdict(input: {
   const lastObservationPriceRaw = lastObservation?.observed_price_usdc !== null && lastObservation?.observed_price_usdc !== undefined
     ? Number(lastObservation.observed_price_usdc)
     : null;
+  const offer = offerFrom(probeAccepts, { ...liveAccept, network: effectiveNetwork });
+  /* The scored offer is counted as well as every Arc accept the census read,
+     so the accept that was evaluated can never be missing from
+     multiple_arc_offers, whatever the census reads past. */
   const arcOffers = publicChallenge
-    ? [...publicChallenge.arcOffers, ...arcOffersIn(probeChannels)]
+    ? [
+        ...publicChallenge.arcOffers,
+        ...arcOffersIn(probeChannels),
+        { payTo: offer.payTo, amountAtomic: offer.amountAtomic, asset: offer.asset, scheme: offer.scheme },
+      ]
     : [];
   const preflight = buildVerdictPreflight({
     probe: {
@@ -775,7 +783,7 @@ export async function computeTrustApiVerdict(input: {
     budgetUsdc: input.budgetUsdc,
     references: arcIndexReference,
     arcOffers,
-    offer: offerFrom(probeAccepts, { ...liveAccept, network: effectiveNetwork }),
+    offer,
     scope,
     evaluatedAt: issuedAt,
     /* Only for the price note. The public verdict's own observations are never

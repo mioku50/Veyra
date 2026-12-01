@@ -388,6 +388,15 @@ function asObject(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/**
+ * A seller-written field, read only when it is text; anything else reads as
+ * "". String() on a seller value can throw (an object whose toString is not a
+ * function) or read a list as its first entry.
+ */
+function sellerText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 /** A schema is only usable if it actually names fields; `{}` promises nothing
  *  and must not be mistaken for a published contract. */
 function usableSchema(value: unknown): Record<string, unknown> | null {
@@ -421,16 +430,16 @@ export function compareChallengeToCatalog(
   x402Version?: number | null,
 ): { matched: Record<string, unknown> | null; drift: string[] } {
   const sameNetwork = accepts.filter((accept) =>
-    String(accept.network || "").toLowerCase() === expected.network.toLowerCase());
+    sellerText(accept.network).toLowerCase() === expected.network.toLowerCase());
   if (sameNetwork.length === 0) {
     return { matched: null, drift: ["network_absent_from_challenge"] };
   }
   const byPayTo = sameNetwork.find((accept) =>
-    String(accept.payTo || "").toLowerCase() === expected.payTo.toLowerCase());
+    sellerText(accept.payTo).toLowerCase() === expected.payTo.toLowerCase());
   const drift: string[] = [];
   const candidate = byPayTo ?? sameNetwork[0];
   if (!byPayTo) drift.push("payto_changed");
-  if (String(candidate.asset || "").toLowerCase() !== expected.asset.toLowerCase()) {
+  if (sellerText(candidate.asset).toLowerCase() !== expected.asset.toLowerCase()) {
     drift.push("asset_changed");
   }
   /* An amount that cannot be read compares as "", which is drift. */
@@ -544,7 +553,7 @@ export async function probeX402Resource(
   const observedTimeout = typeof liveAccept?.maxTimeoutSeconds === "number"
     ? liveAccept.maxTimeoutSeconds
     : null;
-  const observedBatched = String(asObject(liveAccept?.extra)?.name ?? "") === "GatewayWalletBatched";
+  const observedBatched = sellerText(asObject(liveAccept?.extra)?.name) === "GatewayWalletBatched";
   const observedDocsUrl = challengeDocsUrl(rawHeaderChallenge) ?? challengeDocsUrl(parsedBody);
 
   /* Never the smaller of two figures an accept states: see acceptPriceAtomic. */
@@ -553,7 +562,7 @@ export async function probeX402Resource(
   /* Kept as the 0 the seller quoted, so a verdict can still compare payees
      against it, but never counted as a price. */
   const quotedZero = matchedAmount !== null && isZeroQuote(matchedAmount);
-  const observedPayTo = comparison.matched ? String(comparison.matched.payTo || "") || null : null;
+  const observedPayTo = comparison.matched ? sellerText(comparison.matched.payTo) || null : null;
 
   const checks: X402ProbeCheck[] = [];
   const critical = (id: string, passed: boolean, detail: string) => {

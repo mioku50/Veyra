@@ -10,10 +10,13 @@ import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.
  * - An Arc offer is every accept whose network, trimmed and lowercased, is Arc
  *   mainnet: "eip155:5042", or any "eip155:<n>" whose n parses to 5042 the way
  *   the @x402/evm client reads it (@x402/evm 2.6.0 has no v1 name for Arc
- *   mainnet). Offers are read from the PAYMENT-REQUIRED header and the JSON
- *   body together, in the first read and in the scored probe: an x402 v2
- *   client reads the header, a v1 client the body. Scheme, asset, amount
- *   notation and address checksum do not decide whether an accept counts.
+ *   mainnet). A network written as a list counts as the text a JavaScript
+ *   client coerces it to (["eip155:5042"] reads "eip155:5042"), though such an
+ *   accept is never the one scored. Offers are read from the PAYMENT-REQUIRED
+ *   header and the JSON body together, in the first read and in the scored
+ *   probe: an x402 v2 client reads the header, a v1 client the body. Scheme,
+ *   asset, amount notation and address checksum do not decide whether an
+ *   accept counts, and the accept that was scored always counts.
  * - Each offer is keyed by lowercased payTo, lowercased asset, scheme and
  *   amount (plain decimal normalised, anything else kept as written). More than
  *   one distinct key trips the check, and the detail names the offers.
