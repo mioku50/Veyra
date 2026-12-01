@@ -23,7 +23,8 @@ The guard also blocks, before asking Veyra:
 
 And after a pass, when the seller's live `402` does not hold what Veyra evaluated:
 
-- `challenge_mismatch`: no accept matches the evaluated offer, or the `402` carries more than one distinct Arc mainnet USDC offer. An accept whose `amount` and `maxAmountRequired` differ does not match: a v2 client signs one and a v1 client the other.
+- `challenge_mismatch`: no accept matches the evaluated offer, or the `402` carries more than one distinct Arc mainnet USDC offer. An accept whose `amount` and `maxAmountRequired` differ does not match: a v2 client signs one and a v1 client the other. Every amount an accept states must be a plain decimal figure within your `budgetUsdc`.
+- `challenge_mismatch` too when the verdict contradicts itself or your budget: `preflight.offer` names another payee than `payTo`, or another amount than `priceUsdc`, or an amount above `budgetUsdc`. The guard does not rely on the server alone to keep your budget.
 - `challenge_unreadable`: a `PAYMENT-REQUIRED` header is present but is not a base64 JSON challenge with an `accepts` array (it is never passed through), or neither the header (x402 v2) nor the body (x402 v1) has readable accepts.
 
 When Veyra was quoted `0` for its empty probe (per-request pricing), an Arc accept from the same payee is released only if every amount it states is within your `budgetUsdc`.
@@ -79,6 +80,7 @@ The behaviour changes in ways callers of 0.1.0 can notice, so this is a minor re
 
 - On pass, the returned `402` holds only the evaluated Arc accept, in the `PAYMENT-REQUIRED` header and in the body. 0.1.0 returned the seller's `402` untouched.
 - Every amount an accept states must match: an accept whose `amount` and `maxAmountRequired` differ is a `challenge_mismatch`.
+- `preflight.offer` must agree with the verdict's `payTo` and `priceUsdc` and stay within `budgetUsdc`; otherwise nothing is released.
 - A `PAYMENT-REQUIRED` header that cannot be decoded, or whose `accepts` is not an array, is `challenge_unreadable`. It is never passed through.
 - Any `4xx` refusal from Veyra is a block, even with `onVeyraUnavailable: "allow"`, and so is a `5xx` that carries a block preflight (`502 endpoint_unreachable`). 0.1.0 treated refusals as "Veyra unavailable".
 - A security challenge page is reported as `unavailableReason: "security_challenge"`.

@@ -759,3 +759,36 @@ test("R2-C2: Veyra's refusal of a 402 it cannot read is a block even with allow"
 test("the default verdict timeout leaves room for Veyra's 10 s limit on the seller", () => {
   assert.equal(DEFAULT_VERDICT_TIMEOUT_MS, 20_000);
 });
+
+test("R2-G5: an offer that disagrees with payTo or priceUsdc, or exceeds the budget, releases nothing", async () => {
+  const release = async (verdict: VeyraVerdictResponse, accepts: Accept[], budgetUsdc = 1) => {
+    const { fetchImpl } = stub(() => v2Response(accepts), () => Response.json(verdict));
+    return guardedFetch(resource, { method: "GET" }, { budgetUsdc, verdictUrl, fetchImpl });
+  };
+  const mismatch = (error: VeyraBlockedError) => assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+
+  // The offer names a payee the verdict's payTo does not.
+  await rejectsBlocked(release(passVerdict({ payTo: otherPayee.toLowerCase() }), [arcAccept({ payTo: otherPayee })]), (error) => {
+    mismatch(error);
+    assert.match(error.blocking[0]?.detail ?? "", /one payee in preflight\.offer and another in payTo/);
+  });
+  // The offer states an amount priceUsdc does not.
+  await rejectsBlocked(release(passVerdict({ amountAtomic: "200000" }), [arcAccept({ amount: "200000" })]), (error) => {
+    mismatch(error);
+    assert.match(error.blocking[0]?.detail ?? "", /one amount in preflight\.offer and another in priceUsdc/);
+  });
+  // The offer and priceUsdc agree, but on more than the caller's budget.
+  const overBudget = { ...passVerdict({ amountAtomic: "4000000" }), priceUsdc: 4 };
+  await rejectsBlocked(release(overBudget, [arcAccept({ amount: "4000000" })], 1), (error) => {
+    mismatch(error);
+    assert.match(error.blocking[0]?.detail ?? "", /above your budget of 1000000 atomic USDC/);
+  });
+  // The fallback for older servers keeps to the budget as well.
+  const olderOverBudget = { ...passVerdict(undefined), priceUsdc: 4 };
+  await rejectsBlocked(release(olderOverBudget, [arcAccept({ amount: "4000000" })], 1), mismatch);
+  // An accept whose amount is not a plain decimal figure is never released.
+  await rejectsBlocked(release(passVerdict(), [arcAccept({ amount: "0x186a0" })]), mismatch);
+  // Agreement within the budget still releases the one accept.
+  const res = await release(passVerdict(), [arcAccept()], 1);
+  assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [arcAccept()]);
+});

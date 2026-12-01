@@ -364,13 +364,26 @@ type ExpectedOffer = {
   maxAtomic: bigint;
 };
 
-function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): ExpectedOffer | null {
-  const maxAtomic = BigInt(Math.max(0, Math.floor(budgetUsdc * 1_000_000 + 1e-6)));
+/**
+ * The offer to release, or why none can be. On a current server it is
+ * preflight.offer, and that must agree with the verdict's own payTo and
+ * priceUsdc, which describe the same accept, and stay within the budget. A
+ * verdict that names two payees or two prices, or an offer above the budget,
+ * releases nothing: the guard does not rely on one honest server to keep the
+ * caller's budget.
+ */
+function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): ExpectedOffer | GuardFailure {
+  const budget = Number.isFinite(budgetUsdc) && budgetUsdc > 0 ? budgetUsdc : 0;
+  const maxAtomic = BigInt(Math.floor(budget * 1_000_000 + 1e-6));
+  const noOffer: GuardFailure = { code: "challenge_mismatch", detail: "Veyra's verdict names no offer to compare the 402 with." };
   const offer = verdict.preflight?.offer;
+  const payTo = lower(verdict.payTo);
+  const price = typeof verdict.priceUsdc === "number" && Number.isFinite(verdict.priceUsdc) ? verdict.priceUsdc : null;
+  let expected: ExpectedOffer;
   if (isObject(offer)) {
     const amount = typeof offer.amountAtomic === "string" ? offer.amountAtomic.trim() : "";
-    if (!lower(offer.payTo) || !amount) return null;
-    return {
+    if (!lower(offer.payTo) || !amount) return noOffer;
+    expected = {
       scheme: lower(offer.scheme),
       network: lower(offer.network),
       asset: lower(offer.asset),
@@ -378,26 +391,52 @@ function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): Expec
       amountAtomic: atomic(amount) === 0n ? null : amount,
       maxAtomic,
     };
+    if (payTo && payTo !== expected.payTo) {
+      return {
+        code: "challenge_mismatch",
+        detail: "Veyra's verdict names one payee in preflight.offer and another in payTo, so the offer it evaluated cannot be told apart.",
+        meta: { offerPayTo: expected.payTo, payTo },
+      };
+    }
+    const offered = expected.amountAtomic === null ? null : atomic(expected.amountAtomic);
+    if (offered !== null && price !== null && price > 0 && offered !== BigInt(Math.round(price * 1_000_000))) {
+      return {
+        code: "challenge_mismatch",
+        detail: "Veyra's verdict states one amount in preflight.offer and another in priceUsdc, so the offer it evaluated cannot be told apart.",
+        meta: { amountAtomic: expected.amountAtomic, priceUsdc: price },
+      };
+    }
+  } else {
+    // Older servers send no offer: fall back to the verdict's own fields.
+    if (!payTo || price === null || price < 0) return noOffer;
+    const amount = String(Math.round(price * 1_000_000));
+    expected = {
+      scheme: "exact",
+      network: ARC_MAINNET_NETWORK,
+      asset: ARC_MAINNET_USDC,
+      payTo,
+      amountAtomic: amount === "0" ? null : amount,
+      maxAtomic,
+    };
   }
-  // Older servers send no offer: fall back to the verdict's own fields.
-  const payTo = lower(verdict.payTo);
-  const price = typeof verdict.priceUsdc === "number" && Number.isFinite(verdict.priceUsdc) ? verdict.priceUsdc : null;
-  if (!payTo || price === null || price < 0) return null;
-  const amount = String(Math.round(price * 1_000_000));
-  return {
-    scheme: "exact",
-    network: ARC_MAINNET_NETWORK,
-    asset: ARC_MAINNET_USDC,
-    payTo,
-    amountAtomic: amount === "0" ? null : amount,
-    maxAtomic,
-  };
+  if (expected.amountAtomic !== null) {
+    const value = atomic(expected.amountAtomic);
+    if (value === null || value > maxAtomic) {
+      return {
+        code: "challenge_mismatch",
+        detail: `The offer Veyra evaluated asks ${expected.amountAtomic} atomic USDC, above your budget of ${maxAtomic} atomic USDC.`,
+        meta: { amountAtomic: expected.amountAtomic, budgetAtomic: maxAtomic.toString() },
+      };
+    }
+  }
+  return expected;
 }
 
 /**
  * Whether a client signing this accept pays exactly what Veyra evaluated. Every
  * amount the accept states must be the evaluated amount (or, after a zero
- * quote, within the budget), because which one is signed depends on the client.
+ * quote, any amount), because which one is signed depends on the client, and
+ * every one must be a plain decimal figure within the budget.
  */
 function matches(accept: Json, expected: ExpectedOffer): boolean {
   if (lower(accept.scheme) !== expected.scheme) return false;
@@ -407,9 +446,9 @@ function matches(accept: Json, expected: ExpectedOffer): boolean {
   const amounts = amountsOf(accept);
   if (amounts === null || amounts.length === 0) return false;
   return amounts.every((amount) => {
-    if (expected.amountAtomic !== null) return sameAmount(amount, expected.amountAtomic);
     const value = atomic(amount);
-    return value !== null && value <= expected.maxAtomic;
+    if (value === null || value > expected.maxAtomic) return false;
+    return expected.amountAtomic === null || sameAmount(amount, expected.amountAtomic);
   });
 }
 
@@ -472,9 +511,7 @@ async function releaseVerifiedAccept(upstream: Response, verdict: VeyraVerdictRe
     };
   }
   const expected = expectedOffer(verdict, budgetUsdc);
-  if (!expected) {
-    return { code: "challenge_mismatch", detail: "Veyra's verdict names no offer to compare the 402 with." };
-  }
+  if ("code" in expected) return expected;
 
   const pairs = arcPairs([...(headerAccepts ?? []), ...(bodyAccepts ?? [])]);
   if (pairs.length > 1) {
