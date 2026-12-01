@@ -84,8 +84,8 @@ export default async function HomePage() {
                   <dd>0 USDC</dd>
                 </div>
                 <div>
-                  <dt className="ins-label">Probe</dt>
-                  <dd>1 unpaid</dd>
+                  <dt className="ins-label">Probes</dt>
+                  <dd>unpaid</dd>
                 </div>
                 <div>
                   <dt className="ins-label">Output</dt>
@@ -98,13 +98,13 @@ export default async function HomePage() {
               </dl>
               <ol className="ins-steps" aria-label="How the check works">
                 <li>
-                  <b>Probe</b>One request, no payment header.
+                  <b>Probe</b>Unpaid requests, no payment header.
                 </li>
                 <li>
                   <b>Read the 402</b>Network, price, payee, method.
                 </li>
                 <li>
-                  <b>Compare</b>Catalogue and Veyra&rsquo;s saved checks.
+                  <b>Compare</b>Your budget; catalogue and saved checks when they exist.
                 </li>
                 <li>
                   <b>Answer</b>PASS, or BLOCK with the codes.
@@ -182,7 +182,7 @@ export default async function HomePage() {
               <div>
                 <dt className="ins-label">Distinct hosts</dt>
                 <dd>{index.hosts !== null ? formatInt(index.hosts) : "—"}</dd>
-                <span className="ins-idx-sub">sellers by hostname</span>
+                <span className="ins-idx-sub">hostnames, not operators</span>
               </div>
               <div>
                 <dt className="ins-label">

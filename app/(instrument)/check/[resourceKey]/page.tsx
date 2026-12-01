@@ -122,7 +122,7 @@ export default async function ArcOfferDetail({ params }: Props) {
 
       {canCheckLive ? (
         <section className="ins-sec" aria-labelledby="live-heading">
-          <SectionHeader n="01" id="live-heading" title="Live preflight" meta="free · one unpaid probe · valid 5 min" />
+          <SectionHeader n="01" id="live-heading" title="Live preflight" meta="free · unpaid requests, no payment header · valid 5 min" />
           <LiveVerdictForm
             key={listing.resource_key}
             resource={listing.resource}

@@ -237,9 +237,9 @@ export default async function StateOfArcX402Page() {
 
             <h3 className="ins-subhead">Payee mismatches by payee pair</h3>
             <p className="ins-fine">
-              A host is not an operator: one operator can run many hosts and rotate payees across them. A per-check
-              rate therefore overstates how many sellers change payee, so the mismatches are broken down by the pair of
-              payees on either side.
+              A host is not an operator: one operator can run many hosts, so one payee change can show up on many
+              checks. A per-check rate therefore overstates how many sellers change payee, so the mismatches are broken
+              down by the pair of wallets involved: the catalogue payee and the live payee.
             </p>
             {pairs && pairs.length > 0 ? (
               <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Payee mismatches by payee pair">

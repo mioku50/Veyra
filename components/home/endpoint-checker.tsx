@@ -15,7 +15,7 @@ import {
 import Link from "next/link";
 import { EXAMPLE_RESOURCE } from "@/components/instrument/integration-snippets";
 import { NoAnswerPanel } from "@/components/instrument/no-answer-panel";
-import { friendlyVerdictError, noPayableChallengeAdvice } from "@/components/instrument/plain-language";
+import { MEASURING_LINE, friendlyVerdictError, noPayableChallengeAdvice } from "@/components/instrument/plain-language";
 import { ReadoutPanel } from "@/components/instrument/readout-panel";
 import { readVerdictView, type VerdictView } from "@/components/instrument/verdict-view";
 
@@ -291,7 +291,7 @@ function CheckOutcomeView({ outcome, pending, maxBudget }: { outcome: CheckOutco
     <div className="ins-outcome" aria-live="polite" aria-busy={pending}>
       {pending ? (
         <p className="ins-measuring ins-label" role="status">
-          Measuring… one unpaid probe, no payment header
+          {MEASURING_LINE}
         </p>
       ) : null}
       {outcome ? <OutcomeBody outcome={outcome} maxBudget={maxBudget} headingRef={headingRef} /> : null}

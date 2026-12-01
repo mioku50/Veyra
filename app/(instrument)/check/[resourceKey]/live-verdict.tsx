@@ -4,6 +4,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CircleAllowlistCard } from "@/components/check/circle-allowlist-card";
 import { NoAnswerPanel } from "@/components/instrument/no-answer-panel";
+import { MEASURING_LINE } from "@/components/instrument/plain-language";
 import { ReadoutPanel } from "@/components/instrument/readout-panel";
 import { readVerdictView, type VerdictView } from "@/components/instrument/verdict-view";
 
@@ -133,7 +134,7 @@ export function LiveVerdictForm({ resource, method, listedPrice, maxBudget }: Pr
       <div className="ins-outcome" aria-live="polite" aria-busy={pending}>
         {pending ? (
           <p className="ins-measuring ins-label" role="status">
-            Measuring… one unpaid probe, no payment header
+            {MEASURING_LINE}
           </p>
         ) : null}
         {view && outcome ? (

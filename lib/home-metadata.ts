@@ -5,9 +5,12 @@ export const HOME_HEADLINE = "Check any x402 endpoint before your agent pays";
 export const HOME_TITLE = `${BRAND.name} — ${HOME_HEADLINE}`;
 export const HOME_DESCRIPTION =
   "Inspect the live Arc Mainnet USDC HTTP 402 payment challenge, price, and payee of any x402 endpoint before your agent pays.";
-/** The one-sentence lede under the home headline. */
+/** The lede under the home headline. A check makes several unpaid requests
+ *  (usually one to read the 402 and one scored probe; Auto-detect tries GET
+ *  and POST), so it never states a count. The payee is compared only when a
+ *  catalogue row or a saved check exists. */
 export const HOME_LEDE =
-  "One unpaid probe reads the live HTTP 402 challenge and compares its network, USDC price and payee with the catalogue and with Veyra’s saved checks; you get PASS or BLOCK, with every condition it evaluated.";
+  `Unpaid requests read the live HTTP 402 challenge and check its Arc network, its USDC price against your budget, and its payee against the catalogue and ${BRAND.name}’s saved checks when a record exists. You get PASS or BLOCK, with every condition it evaluated.`;
 
 export const DEVELOPERS_TITLE = "API & MCP";
 export const DEVELOPERS_DESCRIPTION =

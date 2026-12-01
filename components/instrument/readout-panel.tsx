@@ -15,6 +15,7 @@ import {
   humanise,
   measurementRows,
   nextSteps,
+  observationsLine,
   reasonLabel,
   referenceSourceLabel,
   trippedCodes,
@@ -177,12 +178,12 @@ export function ReadoutPanel({ view, budgetUsdc, isExample = false, capturedAt =
             <Fold
               summary={
                 <>
-                  Evidence · <b>coverage {view.evidence.coverage ?? "—"}%</b> · {view.evidence.observations ?? 0}{" "}
-                  observations
+                  Evidence · <b>coverage {view.evidence.coverage ?? "—"}%</b> ·{" "}
+                  {observationsLine(view.evidence.observations, issued)}
                 </>
               }
             >
-              <EvidenceBar evidence={view.evidence} />
+              <EvidenceBar evidence={view.evidence} issued={issued} />
             </Fold>
           ) : null}
         </div>
@@ -306,7 +307,14 @@ export function NotesList({ notes }: { notes: SignalView[] }) {
   );
 }
 
-export function EvidenceBar({ evidence }: { evidence: NonNullable<ReadoutView["evidence"]> }) {
+export function EvidenceBar({
+  evidence,
+  issued = null,
+}: {
+  evidence: NonNullable<ReadoutView["evidence"]>;
+  /** When the readout was issued: the time the observation count is "as of". */
+  issued?: string | null;
+}) {
   const coverage = evidence.coverage === null ? null : Math.max(0, Math.min(100, evidence.coverage));
   return (
     <div className="ins-ev">
@@ -314,7 +322,7 @@ export function EvidenceBar({ evidence }: { evidence: NonNullable<ReadoutView["e
       <div className="ins-bar" role="img" aria-label={`Evidence coverage ${coverage ?? "not reported"} percent`}>
         <i style={{ width: `${coverage ?? 0}%` }} />
       </div>
-      <span className="ins-label">{evidence.observations ?? 0} observations</span>
+      <span className="ins-label">{observationsLine(evidence.observations, issued)}</span>
       <div className="ins-dims">
         Observed: {evidence.observed.length > 0 ? evidence.observed.map(humanise).join(", ") : "none"}
         <br />

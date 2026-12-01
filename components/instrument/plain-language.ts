@@ -46,6 +46,13 @@ export const PASS_DOES_NOT_MEAN = [
 export const PREFLIGHT_MEANING =
   "pass means no concrete reason not to pay was found. It is not an endorsement of the seller and does not test delivery after payment. Veyra never pays and never holds funds; payment happens in your own x402 client under your own rules.";
 
+/**
+ * What a check sends, without a count: a verdict makes several unpaid
+ * requests with no payment header (usually one to read the 402 and one scored
+ * probe, and Auto-detect tries GET and POST), so the copy never says "one".
+ */
+export const MEASURING_LINE = "Measuring… unpaid requests, no payment header";
+
 export const NEXT_IF_YOU_PAY_TITLE = "If you decide to pay";
 export const NEXT_IF_YOU_PAY_BODY = "Use your own x402 client under your own rules. Veyra never pays and never holds funds.";
 export const NEXT_IF_YOU_PAY =
@@ -153,17 +160,36 @@ export function verdictSentences(view: ReadoutView): string[] {
     ? "the price is within your budget"
     : "the price is quoted per request, so the budget is enforced when you pay";
   sentences.push(`The endpoint answered with an Arc USDC challenge and ${price}.`);
+  sentences.push(payeeSentence(view));
+  return sentences;
+}
+
+const PAYEE_CODES = ["payto_differs_from_catalog", "payto_differs_from_last_check"] as const;
+
+/** What the response says about the payee comparisons, worded by source: an
+ *  older response without checks says nothing either way, so neither "a
+ *  comparison ran" nor "none ran" may be claimed for it. */
+export function payeeSentence(view: ReadoutView): string {
   const payee = payeeStatus(view);
+  const checks = PAYEE_CODES.map((code) => findCheck(view, code));
   if (payee === "same") {
-    const compared = ["payto_differs_from_catalog", "payto_differs_from_last_check"]
-      .map((code) => findCheck(view, code))
+    const compared = checks
       .filter((check) => check?.status === "clear" && check.reference)
       .map((check) => referenceSourceLabel(check!.reference!.source));
-    sentences.push(`The payee matches the ${compared.join(" and the ")}.`);
-  } else {
-    sentences.push("No payee change was reported, and no payee comparison ran on this check.");
+    return `The payee matches the ${compared.join(" and the ")}.`;
   }
-  return sentences;
+  if (payee === "differs") {
+    return "The live payee differs from a reference payee.";
+  }
+  if (view.checksSource === "legacy") {
+    return "This response does not report payee comparisons.";
+  }
+  const reasons = [...new Set(checks
+    .filter((check) => check?.status === "not_reported")
+    .map((check) => reasonLabel(check!.reason)))];
+  return reasons.length > 0
+    ? `No payee comparison was made on this check (${reasons.join("; ")}).`
+    : "No payee comparison was reported on this check.";
 }
 
 export type MeasurementTone = "ok" | "tripped" | "not_reported" | "info";
@@ -304,6 +330,14 @@ export function measurementRows(view: ReadoutView, budgetUsdc: number | null): M
   return [reachability, challenge, networkRow, priceRow, payeeRow, method];
 }
 
+/** The evidence count with its window and its time: the endpoint's
+ *  observations on record (no time window) as of the readout's issue time. */
+export function observationsLine(count: number | null, issued: string | null): string {
+  const asOf = issued ? ` · as of ${issued}` : "";
+  if (count === null) return `observations not reported${asOf}`;
+  return `${count} ${count === 1 ? "observation" : "observations"} on record · all time${asOf}`;
+}
+
 /** "missing_input_schema" → "input schema missing" style labels for evidence dimensions. */
 export function humanise(value: string): string {
   return value.replaceAll("_", " ").replaceAll("-", " ");
@@ -322,7 +356,7 @@ export function nextSteps(view: ReadoutView, expiry: string | null, expired: boo
   const upgradePrice = view.upgrade?.priceUsdc;
   const second: NextStep = {
     label: "Next · 2",
-    title: "Need more than one probe?",
+    title: "Need more than one check?",
     body: upgradePrice != null
       ? `Endpoint history, ${upgradePrice} USDC on Arc: latency, uptime, price and payee changes over time.`
       : "Paid endpoint history on Arc: latency, uptime, price and payee changes over time.",

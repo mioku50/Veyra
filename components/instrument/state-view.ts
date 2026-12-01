@@ -160,7 +160,7 @@ export const formatInt = (value: number) => integer.format(value);
 export const formatShare = (share: number) => `${(share * 100).toFixed(1)}%`;
 
 /** A pair must explain at least this share of the payee mismatches before the
- *  home page may attribute them to one operator. Below it the line is not shown. */
+ *  home page names it. Below it the line is not shown. */
 export const DOMINANT_PAIR_SHARE = 0.5;
 
 export type PayeeDataLine = { text: string; windowDays: number; computedAt: string | null };
@@ -171,6 +171,11 @@ export type PayeeDataLine = { text: string; windowDays: number; computedAt: stri
  * explains. It exists only when the report carries the pair breakdown and one
  * pair dominates; otherwise it returns null and the page shows nothing,
  * because an unqualified mismatch rate overstates the risk.
+ *
+ * It states only what the report computes. A pair is one catalogue payee and
+ * one live payee seen on the same checks; that alone does not show who runs
+ * the wallets or whether the payee moves back and forth, so the line never
+ * says so.
  */
 export function payeeDataLine(view: StateView | null): PayeeDataLine | null {
   if (!view || !view.payeeChangePairs || view.payeeChangePairs.length === 0) return null;
@@ -186,8 +191,8 @@ export function payeeDataLine(view: StateView | null): PayeeDataLine | null {
   return {
     text:
       `In the last ${checksDays} days, ${formatInt(paytoChangedCount)} of ${formatInt(checksInWindow)} unpaid checks (${rate}) ` +
-      `saw a payee different from the catalogue; ${formatInt(top.events)} of them (${formatShare(share)}) come from one ` +
-      `pair of wallets alternating${hosts ? ` across ${hosts}` : ""}, most likely one operator rotating two wallets.`,
+      `saw a payee different from the catalogue; ${formatInt(top.events)} of them (${formatShare(share)}) involve the same ` +
+      `two wallets (catalogue payee vs live payee)${hosts ? ` across ${hosts}` : ""}.`,
     windowDays: checksDays,
     computedAt: view.computedAt,
   };
