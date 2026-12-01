@@ -12,7 +12,8 @@
    stored contract-format body, so no check ever reaches the server.
 
    Covered, at 1440 and 390 px, in light and in dark:
-   - no horizontal scroll;
+   - no horizontal scroll; table figures never wrap, and on a phone a table
+     wider than the screen says it scrolls; at 320px the status strip wraps;
    - a "Skip to content" link is the first Tab stop and leads past the
      header;
    - focus ring: every element reached with Tab shows a ring whose colour
@@ -416,6 +417,21 @@ async function skipLink(page: Page, where: string) {
   assert(next, `${where}: after the skip link, Tab lands inside the page content`);
 }
 
+/** Runs in the page: table figures that wrap, and wide tables without a "scrolls" hint. */
+function tableProbe() {
+  const wrapped = [...document.querySelectorAll(".ins-table td.ins-num")].filter((cell) => {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1;
+  }).map((cell) => (cell.textContent ?? "").trim());
+  const unhinted = [...document.querySelectorAll(".ins-table-wrap")].filter((wrap) => {
+    if (wrap.scrollWidth <= wrap.clientWidth + 1) return false;
+    const hint = wrap.previousElementSibling;
+    return !(hint?.classList.contains("ins-scroll-hint") && (hint as HTMLElement).checkVisibility?.() !== false);
+  }).map((wrap) => wrap.getAttribute("aria-label"));
+  return { wrapped, unhinted };
+}
+
 async function noHorizontalScroll(page: Page, where: string) {
   const { scroll, client } = await page.evaluate(() => ({
     scroll: document.documentElement.scrollWidth,
@@ -462,6 +478,9 @@ try {
         const where = `${path} at ${viewport.width}px, ${scheme}`;
         await load(page, path, status);
         await noHorizontalScroll(page, where);
+        const tables = await page.evaluate(tableProbe);
+        assert.deepEqual(tables.wrapped, [], `${where}: table figures wrap`);
+        if (viewport.width < 760) assert.deepEqual(tables.unhinted, [], `${where}: tables wider than the screen with no "scrolls" hint`);
         const focus = await auditFocus(page, where);
         if (scheme === "light") await skipLink(page, where);
         if (scheme === "light") {
@@ -478,6 +497,20 @@ try {
       await context.close();
     }
   }
+
+  /* A 320px screen: the status strip wraps instead of cutting off the time. */
+  {
+    const { context, page, requests } = await open(browser, { width: 320, height: 640, scheme: "light" });
+    for (const path of ["/", "/state"]) {
+      await load(page, path);
+      await noHorizontalScroll(page, `${path} at 320px`);
+      const strip = await page.locator(".ins-strip-row").evaluate((row) => ({ scroll: row.scrollWidth, client: row.clientWidth }));
+      assert(strip.scroll <= strip.client + 1, `${path} at 320px: the status strip is cut off (${strip.scroll} > ${strip.client})`);
+    }
+    assert.deepEqual(requests.blocked, []);
+    await context.close();
+  }
+  summary.push("320px: the status strip wraps instead of cutting off the time");
 
   /* The phone: the form above the fold, and "Check" lands on it. */
   for (const scheme of SCHEMES) {

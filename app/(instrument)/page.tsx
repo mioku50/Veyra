@@ -285,15 +285,28 @@ export default async function HomePage() {
                 state.listingsDays !== null ? `, ${state.listingsDays}-day window` : ""
               }`}
             />
-            {state.hosts.length > 0 ? (
+            {state.hosts.length > 0 || state.sources.length > 0 ? (
               <div className="ins-st-hosts">
-                <BarList
-                  rows={state.hosts}
-                  label={`Listings by host — top ${Math.min(5, state.hosts.length)} and the rest${
-                    state.listingsDays !== null ? `, ${state.listingsDays}-day window` : ""
-                  }`}
-                  caption="A host is not an operator: one operator can run several hosts."
-                />
+                {state.hosts.length > 0 ? (
+                  <BarList
+                    rows={state.hosts}
+                    label={`Listings by host — top ${Math.min(5, state.hosts.length)} and the rest${
+                      state.listingsDays !== null ? `, ${state.listingsDays}-day window` : ""
+                    }`}
+                    caption="A host is not an operator: one operator can run several hosts."
+                  />
+                ) : null}
+                {state.sources.length > 0 ? (
+                  <BarList
+                    rows={state.sources}
+                    label={`Where listings come from — a listing can appear in several catalogues${
+                      state.listingsDays !== null ? `, ${state.listingsDays}-day window` : ""
+                    }`}
+                    caption={state.multiSourceCount !== null
+                      ? `${formatInt(state.multiSourceCount)} listings appear in more than one catalogue.`
+                      : undefined}
+                  />
+                ) : null}
               </div>
             ) : null}
           </div>

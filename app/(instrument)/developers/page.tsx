@@ -211,7 +211,7 @@ export default function DevelopersPage() {
                 <tr key={code}>
                   <td>{index + 1}</td>
                   <td>
-                    <code>
+                    <code className="ins-tokens">
                       <Breakable text={code} />
                     </code>
                   </td>
@@ -284,6 +284,10 @@ export default function DevelopersPage() {
         </dl>
 
         <h3 className="ins-subhead">Refusals</h3>
+        {/* Wider than a phone screen: the last columns sit off-screen inside the region. */}
+        <p className="ins-label ins-scroll-hint" aria-hidden="true">
+          scrolls →
+        </p>
         <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Refusal bodies">
           <table className="ins-table">
             <thead>
@@ -298,7 +302,9 @@ export default function DevelopersPage() {
                 <tr key={status}>
                   <td>{status}</td>
                   <td>
-                    <code>{codes}</code>
+                    <code className="ins-tokens">
+                      <Breakable text={codes} />
+                    </code>
                   </td>
                   <td>{body}</td>
                 </tr>
@@ -341,8 +347,9 @@ export default function DevelopersPage() {
               </a>
             </dt>
             <dd>
-              The State of Arc x402 figures, the same object <Link className="ins-link" href="/state">/state</Link>{" "}
-              renders.
+              The State of Arc x402 figures as JSON, computed by the same function as{" "}
+              <Link className="ins-link" href="/state">/state</Link>. Each is recomputed every 10 minutes on its own
+              schedule, so the two can be a few minutes apart; <code>computedAt</code> says which reading you have.
             </dd>
           </div>
           <div>

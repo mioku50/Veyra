@@ -1253,4 +1253,35 @@ assert.equal(blockCodeCaption(legacyBlock),
   "This older answer names what tripped: 1 of the 8 conditions it had then. It does not report the other 7, which is not a pass of them.");
 assert.equal(blockCodeCaption(contractBlock), "All 9 block conditions on this check: 1 tripped, 7 clear, 1 not reported.");
 
+/* ── /state, /developers and narrow screens (round 2) ── */
+// /state.json is computed by the same function as /state, but the two are
+// recomputed separately: never "the same object".
+for (const [name, source] of [["/state", statePage], ["/developers", developersPage]] as const) {
+  assert(!/same object/.test(source), `${name} does not call /state.json the same object`);
+  assert(source.includes("recomputed every 10 minutes on its own"), `${name} says the two can be minutes apart`);
+}
+// The home teaser has the sources chart the mockup has, with its window.
+assert(homePage.includes("rows={state.sources}") && homePage.includes("Where listings come from"), "the home teaser shows where listings come from");
+// The /state card prints each figure's window and when it was computed.
+const stateCard = read("app/state/opengraph-image.tsx");
+assert(stateCard.includes("-day listings · ${checksDays}-day checks") && stateCard.includes("computed ${computed}"), "the /state card says its windows and time");
+for (const label of ["{listingsDays}-day</div>", "{checksDays}-day</div>"]) assert(stateCard.includes(label), `the /state card labels ${label}`);
+// Tables: figures never wrap, codes and JSON keys break only at "_" and ".",
+// and a table wider than a phone says it scrolls.
+assert(/\.ins-table td\.ins-num \{\s*white-space: nowrap;/.test(css), "table figures stay on one line");
+assert(/\.ins-table code\.ins-tokens \{\s*overflow-wrap: normal;/.test(css));
+const breakable = read("components/instrument/breakable.tsx");
+assert(breakable.includes('text[index] === "_" || text[index] === "."') && !breakable.includes("(?<="), "Breakable breaks after _ and . without a lookbehind");
+assert(statePage.includes('<code className="ins-tokens">') && developersPage.includes('<code className="ins-tokens">'));
+for (const [name, source, region] of [
+  ["/state", statePage, 'aria-label="Payee mismatches by payee pair"'],
+  ["/state", statePage, 'aria-label="Colophon table"'],
+  ["/developers", developersPage, 'aria-label="Refusal bodies"'],
+] as const) {
+  const at = source.indexOf(region);
+  assert(at > 0 && source.lastIndexOf("ins-scroll-hint", at) > source.lastIndexOf("</table>", at), `${name}: a scroll hint above ${region}`);
+}
+// The status strip wraps below 360px instead of being cut off.
+assert(/@media \(max-width: 359px\) \{\s*\.ins-strip-row \{\s*flex-wrap: wrap;/.test(css), "the strip wraps on a 320px screen");
+
 console.log("[instrument-ui-test] passed: multiple_arc_offers words, /developers guard text and schema-driven field reference, guard version in the footer and the npm tab");

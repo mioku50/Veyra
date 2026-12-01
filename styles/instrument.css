@@ -481,6 +481,17 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   }
 }
 
+/* Below 360px "Index live" and the time do not fit on one line: they wrap
+   instead of being cut off. */
+@media (max-width: 359px) {
+  .ins-strip-row {
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    padding-block: 7px;
+    white-space: normal;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .ins-live {
     animation: ins-blink 2.4s steps(1) infinite;
@@ -2169,6 +2180,11 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   margin-top: 24px;
 }
 
+/* The home teaser stacks hosts and sources in its narrow column. */
+.ins-st-hosts > .ins-chart + .ins-chart {
+  margin-top: 28px;
+}
+
 .ins-chart {
   min-width: 0;
   margin: 0;
@@ -2295,6 +2311,19 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   text-align: right;
 }
 
+/* A figure such as "2,298 / 2,304" is one value: it never wraps. */
+.ins-table td.ins-num {
+  white-space: nowrap;
+}
+
+/* On a phone a long column heading may take two lines, so the figures under
+   it keep their width without pushing the table past the screen. */
+@media (max-width: 759px) {
+  .ins-table th {
+    white-space: normal;
+  }
+}
+
 .ins-prose {
   max-width: 760px;
   color: var(--ink-2);
@@ -2417,6 +2446,13 @@ ul.ins-prose {
 .ins-defs code,
 .ins-table code {
   overflow-wrap: anywhere;
+}
+
+/* Codes and JSON keys rendered with <Breakable>: they break after "_" and
+   ".", never inside a word. */
+.ins-table code.ins-tokens {
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .ins-pbar-title {

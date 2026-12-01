@@ -2,6 +2,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BarList } from "@/components/instrument/bar-list";
+import { Breakable } from "@/components/instrument/breakable";
 import { formatUtcMinute } from "@/components/instrument/format";
 import { SectionHeader, WindowBadge } from "@/components/instrument/section-header";
 import {
@@ -264,32 +265,38 @@ export default async function StateOfArcX402Page() {
               down by the pair of wallets involved: the catalogue payee and the live payee.
             </p>
             {pairs && pairs.length > 0 ? (
-              <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Payee mismatches by payee pair">
-                <table className="ins-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Payee pair</th>
-                      <th scope="col" className="ins-num">Checks</th>
-                      <th scope="col" className="ins-num">Share</th>
-                      <th scope="col" className="ins-num">Endpoints</th>
-                      <th scope="col" className="ins-num">Hosts</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pairs.map((pair) => (
-                      <tr key={pair.payees.join(":")}>
-                        <td title={pair.payees.join(" ↔ ")}>
-                          {shortAddress(pair.payees[0])} ↔ {shortAddress(pair.payees[1])}
-                        </td>
-                        <td className="ins-num">{formatInt(pair.events)}</td>
-                        <td className="ins-num">{pair.share !== null ? formatShare(pair.share) : "—"}</td>
-                        <td className="ins-num">{pair.endpoints !== null ? formatInt(pair.endpoints) : "—"}</td>
-                        <td className="ins-num">{pair.hosts !== null ? formatInt(pair.hosts) : "not reported"}</td>
+              <>
+                {/* Wider than a phone screen: the last columns sit off-screen inside the region. */}
+                <p className="ins-label ins-scroll-hint" aria-hidden="true">
+                  scrolls →
+                </p>
+                <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Payee mismatches by payee pair">
+                  <table className="ins-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Payee pair</th>
+                        <th scope="col" className="ins-num">Checks</th>
+                        <th scope="col" className="ins-num">Share</th>
+                        <th scope="col" className="ins-num">Endpoints</th>
+                        <th scope="col" className="ins-num">Hosts</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {pairs.map((pair) => (
+                        <tr key={pair.payees.join(":")}>
+                          <td title={pair.payees.join(" ↔ ")}>
+                            {shortAddress(pair.payees[0])} ↔ {shortAddress(pair.payees[1])}
+                          </td>
+                          <td className="ins-num">{formatInt(pair.events)}</td>
+                          <td className="ins-num">{pair.share !== null ? formatShare(pair.share) : "—"}</td>
+                          <td className="ins-num">{pair.endpoints !== null ? formatInt(pair.endpoints) : "—"}</td>
+                          <td className="ins-num">{pair.hosts !== null ? formatInt(pair.hosts) : "not reported"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             ) : (
               <p className="ins-fine" role="status">
                 {report.drift.paytoChangedCount === 0
@@ -423,14 +430,20 @@ export default async function StateOfArcX402Page() {
             <a href={ARC_STATE_SQL_GITHUB_URL} target="_blank" rel="noreferrer" className="ins-link">
               {ARC_STATE_SQL_PATH}
             </a>{" "}
-            shows how each figure is computed; <a href="/state.json" className="ins-link">/state.json</a> serves the
-            same object this page renders, and <code>/state.json?month=YYYY-MM</code> serves a stored monthly snapshot.
+            shows how each figure is computed. <a href="/state.json" className="ins-link">/state.json</a> serves these
+            figures as JSON, computed by the same function as this page; each is recomputed every 10 minutes on its own
+            schedule, so the two can be a few minutes apart (compare <code>computedAt</code>).{" "}
+            <code>/state.json?month=YYYY-MM</code> serves a stored monthly snapshot.
           </p>
         </div>
       </section>
 
       <section className="ins-sec" aria-labelledby="state-colophon-heading">
         <SectionHeader n="05" id="state-colophon-heading" title="Colophon" meta="every figure, its window and its time" />
+        {/* Wider than a phone screen: the last columns sit off-screen inside the region. */}
+        <p className="ins-label ins-scroll-hint" aria-hidden="true">
+          scrolls →
+        </p>
         <div className="ins-table-wrap" tabIndex={0} role="region" aria-label="Colophon table">
           <table className="ins-table">
             <thead>
@@ -466,7 +479,9 @@ export default async function StateOfArcX402Page() {
                   <td>{window}</td>
                   <td>{at ?? "not reported"}</td>
                   <td>
-                    <code>{key}</code>
+                    <code className="ins-tokens">
+                      <Breakable text={key as string} />
+                    </code>
                   </td>
                 </tr>
               ))}
