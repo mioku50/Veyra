@@ -730,9 +730,28 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
   }
 }
 
-export async function saveMonthlyArcStateSnapshot(report: ArcStateReport) {
+export type SavedArcStateSnapshot = {
+  /** False when the month already had a snapshot: nothing was written. */
+  inserted: boolean;
+  snapshotMonth: string;
+  snapshotAt: string;
+  listings: number;
+  distinctHosts: number;
+  checksInWindow: number;
+};
+
+/**
+ * Stores the month's snapshot once and never overwrites it.
+ *
+ * The tables a snapshot is computed from do not keep their past: listings are
+ * replaced when they change and checks older than 30 days are deleted. A
+ * second write for the same month could not reproduce the first, only replace
+ * it with different figures, so a month that already has a row keeps it.
+ * Returns whether a row was inserted.
+ */
+export async function saveMonthlyArcStateSnapshot(report: ArcStateReport): Promise<SavedArcStateSnapshot> {
   const db = getByoaClient();
-  const { error } = await db.from(SNAPSHOTS).upsert({
+  const { data, error } = await db.from(SNAPSHOTS).upsert({
     snapshot_month: report.snapshotMonth,
     snapshot_at: report.snapshotAt,
     window_days: report.windows.checksDays,
@@ -740,17 +759,44 @@ export async function saveMonthlyArcStateSnapshot(report: ArcStateReport) {
     distinct_hosts: report.overview.distinctHosts,
     checks_in_window: report.overview.checksInWindow,
     payload: { ...report, kind: "snapshot" },
-  }, { onConflict: "snapshot_month" }).abortSignal(AbortSignal.timeout(5_000));
+  }, { onConflict: "snapshot_month", ignoreDuplicates: true })
+    .select("snapshot_month")
+    .abortSignal(AbortSignal.timeout(5_000));
   if (error) {
     throw new Error(`arc_state_snapshot_write_failed:${error.code ?? error.message}`);
   }
   return {
+    inserted: Array.isArray(data) && data.length > 0,
     snapshotMonth: report.snapshotMonth,
     snapshotAt: report.snapshotAt,
     listings: report.overview.listings,
     distinctHosts: report.overview.distinctHosts,
     checksInWindow: report.overview.checksInWindow,
   };
+}
+
+export type ArcStateSnapshotArgs = { dryRun: boolean; at: Date | null };
+
+/**
+ * Reads scripts/snapshot-arc-state.mts arguments, and refuses --at with a
+ * write. A past moment is recomputed from tables that changed since, so it
+ * can only be printed (--dry-run), never stored as that month's snapshot.
+ */
+export function parseArcStateSnapshotArgs(argv: readonly string[]): ArcStateSnapshotArgs {
+  const dryRun = argv.includes("--dry-run");
+  if (argv.includes("--at")) {
+    throw new Error("Pass the time as --at=<ISO timestamp>.");
+  }
+  const atArg = argv.find((arg) => arg.startsWith("--at="))?.slice("--at=".length);
+  if (atArg === undefined) return { dryRun, at: null };
+  const at = new Date(atArg);
+  if (Number.isNaN(at.getTime())) {
+    throw new Error(`Invalid --at timestamp: ${atArg}`);
+  }
+  if (!dryRun) {
+    throw new Error("--at is allowed only with --dry-run: a past moment recomputed from today's tables is not that month's snapshot, so it is never written.");
+  }
+  return { dryRun, at };
 }
 
 /** A stored month, as YYYY-MM. */

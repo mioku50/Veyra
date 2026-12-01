@@ -1,15 +1,19 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { BRAND } from "../lib/brand.ts";
+import { setByoaClientForTesting } from "../lib/byoa/service.ts";
 import {
   ARC_STATE_MONTH_PATTERN,
   ARC_STATE_SQL_PATH,
   computeArcStateReport,
   index7dFromSummary,
   labelStoredSnapshot,
+  parseArcStateSnapshotArgs,
+  saveMonthlyArcStateSnapshot,
   type ArcStateCheckRow,
   type ArcStateListingRow,
   type ArcStatePriorSnapshot,
@@ -360,4 +364,69 @@ test("/state and /state.json build the payload through one function and one repo
   const sql = readFileSync(resolve(REPO_ROOT, ARC_STATE_SQL_PATH), "utf8");
   assert.doesNotMatch(sql, /Exact historical reproduction/, "the SQL no longer claims to reproduce stored snapshots");
   assert.match(sql, /cannot reproduce a stored monthly snapshot/);
+});
+
+test("a stored month is never overwritten, and a backdated run cannot write one", async () => {
+  assert.deepEqual(parseArcStateSnapshotArgs([]), { dryRun: false, at: null });
+  assert.deepEqual(parseArcStateSnapshotArgs(["--dry-run"]), { dryRun: true, at: null });
+  assert.equal(parseArcStateSnapshotArgs(["--at=2026-11-24T20:35:19Z", "--dry-run"]).at?.toISOString(), "2026-11-24T20:35:19.000Z");
+  assert.throws(() => parseArcStateSnapshotArgs(["--at=2026-11-24T20:35:19Z"]), /only with --dry-run/);
+  assert.throws(() => parseArcStateSnapshotArgs(["--dry-run", "--at=yesterday"]), /Invalid --at timestamp/);
+  assert.throws(() => parseArcStateSnapshotArgs(["--at", "2026-11-24T20:35:19Z"]), /--at=<ISO timestamp>/);
+
+  type Write = { table: string; row: Record<string, unknown>; options: unknown; columns: unknown };
+  const writes: Write[] = [];
+  const store = (answer: { data: unknown; error: unknown }) => ({
+    from: (table: string) => ({
+      upsert: (row: Record<string, unknown>, options: unknown) => ({
+        select: (columns: unknown) => ({
+          abortSignal: async () => {
+            writes.push({ table, row, options, columns });
+            return answer;
+          },
+        }),
+      }),
+    }),
+  }) as never;
+  const report = computeArcStateReport({ snapshotAt: new Date("2026-12-01T00:11:00.000Z"), listings, checks });
+
+  setByoaClientForTesting(store({ data: [{ snapshot_month: "2026-12-01" }], error: null }));
+  try {
+    const saved = await saveMonthlyArcStateSnapshot(report);
+    assert.equal(saved.inserted, true);
+    assert.equal(saved.snapshotMonth, "2026-12-01");
+  } finally {
+    setByoaClientForTesting(null);
+  }
+  assert.equal(writes[0].table, "arc_state_snapshots");
+  assert.deepEqual(writes[0].options, { onConflict: "snapshot_month", ignoreDuplicates: true }, "insert-only: a conflict is ignored, never updated");
+  assert.equal(writes[0].columns, "snapshot_month", "the inserted row is read back to tell an insert from a kept month");
+  assert.equal((writes[0].row.payload as { kind?: string }).kind, "snapshot");
+
+  // The month already has a row: it is kept and the caller is told.
+  setByoaClientForTesting(store({ data: [], error: null }));
+  try {
+    assert.equal((await saveMonthlyArcStateSnapshot(report)).inserted, false);
+  } finally {
+    setByoaClientForTesting(null);
+  }
+  setByoaClientForTesting(store({ data: null, error: { code: "42501" } }));
+  try {
+    await assert.rejects(saveMonthlyArcStateSnapshot(report), /arc_state_snapshot_write_failed:42501/);
+  } finally {
+    setByoaClientForTesting(null);
+  }
+
+  // The script reads its arguments before it reads or writes anything...
+  const script = readFileSync(resolve(REPO_ROOT, "scripts/snapshot-arc-state.mts"), "utf8");
+  assert.ok(script.indexOf("parseArcStateSnapshotArgs(") >= 0);
+  assert.ok(script.indexOf("parseArcStateSnapshotArgs(") < script.indexOf("readLiveArcStateReport("));
+  assert.ok(script.indexOf("parseArcStateSnapshotArgs(") < script.indexOf("saveMonthlyArcStateSnapshot("));
+  // ...and refuses a backdated write. Run with no database settings at all.
+  const run = spawnSync(process.execPath, [
+    "--experimental-transform-types", "--no-warnings", "scripts/snapshot-arc-state.mts", "--at=2026-11-24T20:35:19Z",
+  ], { cwd: REPO_ROOT, env: { PATH: process.env.PATH ?? "" }, encoding: "utf8", timeout: 60_000 });
+  assert.equal(run.status, 2, run.stderr);
+  assert.match(run.stderr, /only with --dry-run/);
+  assert.equal(run.stdout, "");
 });
