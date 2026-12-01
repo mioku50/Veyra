@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-11-30T19:36:30.000Z",
+  "capturedAt": "2026-12-01T18:31:01.000Z",
   "source": "POST https://agent-commerce-six.vercel.app/api/x402/v1/verdict (production, Sec-GPC: 1), raw body unchanged",
   "request": {
     "resource": "https://api.aisa.one/apis/v2/apollo/labels",
@@ -11,6 +11,7 @@
     "probeVersion": "veyra-x402-probe-v1",
     "policyVersion": "veyra-trust-policy-v1",
     "resource": "https://api.aisa.one/apis/v2/apollo/labels",
+    "probedUrl": "https://api.aisa.one/apis/v2/apollo/labels",
     "resourceKey": "68a42b9a50331d2fda07be61e5eceb5223f9acb3cc8d0531cdcc5f70da929fbb",
     "method": "GET",
     "baseline": "veyra_history",
@@ -26,7 +27,7 @@
       "respondedWith402": true,
       "challengeParseable": true,
       "httpStatus": 402,
-      "latencyMs": 324,
+      "latencyMs": 265,
       "integrityScore": 75,
       "catalogDrift": [],
       "criticalFailure": null,
@@ -49,7 +50,7 @@
         "evaluator_verdicts"
       ],
       "statisticalEvidenceAvailable": true,
-      "observations": 26
+      "observations": 31
     },
     "alerts": [],
     "preflight": {
@@ -80,20 +81,110 @@
         {
           "code": "no_reputation_data",
           "detail": "No historical Veyra reputation data is available for this counterparty."
+        },
+        {
+          "code": "no_saved_check",
+          "detail": "No saved Veyra check of this endpoint has a live payee to compare with."
+        },
+        {
+          "code": "offer_not_first",
+          "detail": "In the challenge an x402 client reads, a client registered for every eip155 network signs the eip155:1 accept to 0x8e558e15a0bc6e79b753b7d5db38faf0011a1002 for 100000 atomic units first, not the evaluated offer. Pay only preflight.offer: use an x402 v2 client restricted to eip155:5042, or veyra-trust-guard, which releases only that accept.",
+          "meta": {
+            "network": "eip155:1",
+            "payTo": "0x8e558e15a0bc6e79b753b7d5db38faf0011a1002",
+            "amountAtomic": "100000"
+          }
         }
-      ]
+      ],
+      "checks": [
+        {
+          "code": "endpoint_unreachable",
+          "status": "clear",
+          "measured": "HTTP 402 in 265 ms"
+        },
+        {
+          "code": "no_402_response",
+          "status": "clear",
+          "measured": 402
+        },
+        {
+          "code": "challenge_unparseable",
+          "status": "clear",
+          "measured": "x402 v2, integrity 75/100"
+        },
+        {
+          "code": "critical_failure",
+          "status": "clear"
+        },
+        {
+          "code": "arc_mainnet_usdc_missing",
+          "status": "clear",
+          "measured": "eip155:5042",
+          "reference": {
+            "source": "arc_mainnet",
+            "value": "0x3600000000000000000000000000000000000000"
+          }
+        },
+        {
+          "code": "multiple_arc_offers",
+          "status": "clear",
+          "measured": 1
+        },
+        {
+          "code": "over_budget",
+          "status": "tripped",
+          "measured": "0.100000",
+          "reference": {
+            "source": "caller_budget",
+            "value": "0.010000"
+          },
+          "detail": "Quoted price 0.100000 USDC exceeds caller budget 0.010000 USDC."
+        },
+        {
+          "code": "payto_differs_from_catalog",
+          "status": "clear",
+          "measured": "0x8e558e15a0bc6e79b753b7d5db38faf0011a1002",
+          "reference": {
+            "source": "arc_offer_index",
+            "value": "0x8e558e15a0bc6e79b753b7d5db38faf0011a1002",
+            "observedAt": "2026-11-30T14:24:10.586+00:00"
+          }
+        },
+        {
+          "code": "payto_differs_from_last_check",
+          "status": "not_reported",
+          "reason": "no_saved_check",
+          "measured": "0x8e558e15a0bc6e79b753b7d5db38faf0011a1002"
+        }
+      ],
+      "summary": {
+        "total": 9,
+        "tripped": 1,
+        "clear": 7,
+        "notReported": 1
+      },
+      "offer": {
+        "scheme": "exact",
+        "network": "eip155:5042",
+        "asset": "0x3600000000000000000000000000000000000000",
+        "payTo": "0x8e558e15a0bc6e79b753b7d5db38faf0011a1002",
+        "amountAtomic": "100000",
+        "maxTimeoutSeconds": 604900
+      },
+      "meaning": "pass means no concrete reason not to pay was found. It is not an endorsement of the seller and does not test delivery after payment. Veyra never pays and never holds funds; payment happens in your own x402 client under your own rules.",
+      "evaluatedAt": "2026-12-01T18:31:01.797Z"
     },
     "reasons": [
       "NO_REPUTATION_DATA"
     ],
     "explanation": "The endpoint asks 0.100000 USDC, above the 0.010000 USDC budget.",
-    "evidenceHash": "0x1a3f2198ce7dc7aa38e673349bda8d6e7b51805f41286f795e44980e3703417d",
-    "issuedAt": "2026-11-30T19:36:30.282Z",
-    "expiresAt": "2026-11-30T19:41:30.282Z",
+    "evidenceHash": "0x43341088f0bf189d48f0cc66c6ae411eb7bd34c8c2fb9bfcb6227854088bd034",
+    "issuedAt": "2026-12-01T18:31:01.797Z",
+    "expiresAt": "2026-12-01T18:36:01.797Z",
     "signed": false,
     "clearance": null,
     "upgrade": {
-      "reason": "A verdict probes the live offer once. Endpoint history returns observed latency, uptime, price and payee changes on Arc mainnet.",
+      "reason": "A verdict reads the live offer as it is right now. Endpoint history returns observed latency, uptime, price and payee changes on Arc mainnet.",
       "endpoint": "/api/x402/v1/arc/history",
       "priceUsdc": 0.005,
       "network": "eip155:5042"

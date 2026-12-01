@@ -1231,34 +1231,14 @@ assert(gMajor === mMajor && (gMinor > mMinor || (gMinor === mMinor && gPatch >= 
 assert(read("README.md").includes(`npm install veyra-trust-guard@^${GUARD_MIN_VERSION}`), "the README installs the same pinned guard");
 
 /* ── The stored home examples ── */
-// TODO(2026-12-01): recapture components/instrument/fixtures/example-pass.json and
-// example-block.json from production after the safety deploy (POST
-// /api/x402/v1/verdict with Sec-GPC: 1, budgets 1 and 0.01). From then on each
-// fixture must carry preflight.checks, one per published code. Until then they
-// are older answers, and the home page must say so outside any fold.
-let olderExamples = 0;
 for (const name of ["example-pass", "example-block"]) {
   const fixture = JSON.parse(read(`components/instrument/fixtures/${name}.json`)) as { status: number; body: unknown };
   const view = asReadout(readVerdictView(fixture.status, fixture.body));
-  if (view.checksSource === "api") {
-    assert.equal(view.checks.length, PUBLISHED_PREFLIGHT_CODES.length, `${name}: one check per published code`);
-  } else {
-    // Pending the recapture above.
-    assert.equal(view.checks.length, LEGACY_BLOCKING_CODES.length, `${name}: an older answer`);
-    olderExamples += 1;
-  }
+  assert.equal(view.checksSource, "api", `${name}: captured with preflight.checks`);
+  assert.equal(view.checks.length, PUBLISHED_PREFLIGHT_CODES.length, `${name}: one check per published code`);
 }
 assert.equal(LEGACY_EXAMPLE_NOTE,
   "Captured before the API listed its checks: this older answer reports only its result and the codes that tripped, from the 8 conditions it had then. A live check lists all 9 conditions, each as clear, tripped or not reported.");
-if (olderExamples > 0) {
-  // §02: in the readout, above the grid and its folds, so a phone shows it.
-  const noteAt = readoutSource.indexOf("{LEGACY_EXAMPLE_NOTE}");
-  assert(noteAt > 0 && noteAt < readoutSource.indexOf("<Fold"), "the §02 example says it is an older answer outside the folds");
-  assert(readoutSource.includes('isExample && view.checksSource === "legacy"'), "only a stored older answer carries the note");
-  // §03: under its heading, before the strip.
-  const blockNote = homePage.indexOf("{LEGACY_EXAMPLE_NOTE}");
-  assert(blockNote > homePage.indexOf('id="block-heading"') && blockNote < homePage.indexOf("<BlockStrip"), "§03 says it is an older answer");
-}
 const blockSource = read("components/instrument/block-strip.tsx");
 assert(blockSource.includes("{blockCodeCaption(view)}") && !blockSource.includes("All {total} block conditions"),
   "the code list caption is worded from where the list comes from");
