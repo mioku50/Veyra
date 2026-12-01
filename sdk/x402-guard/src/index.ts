@@ -377,7 +377,19 @@ type ExpectedOffer = {
   /** null: any amount up to `maxAtomic` (the endpoint was quoted 0 for the empty probe). */
   amountAtomic: string | null;
   maxAtomic: bigint;
+  /** The window Veyra evaluated; null when its answer names none (older servers). */
+  maxTimeoutSeconds: number | null;
 };
+
+/**
+ * A window a client can sign as written: a whole number of seconds above 0,
+ * as a JSON number. x402 clients add maxTimeoutSeconds to the current time
+ * (@x402/evm: validBefore = now + maxTimeoutSeconds), so text would be joined
+ * to it instead, and the authorization signed would outlive the window read.
+ */
+function signableWindow(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
 
 /**
  * The offer to release, or why none can be. On a current server it is
@@ -398,6 +410,13 @@ function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): Expec
   if (isObject(offer)) {
     const amount = typeof offer.amountAtomic === "string" ? offer.amountAtomic.trim() : "";
     if (!lower(offer.payTo) || !amount) return noOffer;
+    const window = offer.maxTimeoutSeconds;
+    if (window !== undefined && window !== null && !signableWindow(window)) {
+      return {
+        code: "challenge_mismatch",
+        detail: "Veyra's verdict names a maxTimeoutSeconds in preflight.offer that is not a whole number of seconds, so no window can be checked.",
+      };
+    }
     expected = {
       scheme: lower(offer.scheme),
       network: lower(offer.network),
@@ -405,6 +424,7 @@ function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): Expec
       payTo: lower(offer.payTo),
       amountAtomic: atomic(amount) === 0n ? null : amount,
       maxAtomic,
+      maxTimeoutSeconds: signableWindow(window) ? window : null,
     };
     if (payTo && payTo !== expected.payTo) {
       return {
@@ -432,6 +452,7 @@ function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): Expec
       payTo,
       amountAtomic: amount === "0" ? null : amount,
       maxAtomic,
+      maxTimeoutSeconds: null,
     };
   }
   if (expected.amountAtomic !== null) {
@@ -451,13 +472,17 @@ function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): Expec
  * Whether a client signing this accept pays exactly what Veyra evaluated. Every
  * amount the accept states must be the evaluated amount (or, after a zero
  * quote, any amount), because which one is signed depends on the client, and
- * every one must be a plain decimal figure within the budget.
+ * every one must be a plain decimal figure within the budget. Its window must
+ * be one a client signs as written, and the one Veyra evaluated when it names
+ * one.
  */
 function matches(accept: Json, expected: ExpectedOffer): boolean {
   if (lower(accept.scheme) !== expected.scheme) return false;
   if (lower(accept.network) !== expected.network) return false;
   if (lower(accept.asset) !== expected.asset) return false;
   if (lower(accept.payTo) !== expected.payTo) return false;
+  if (!signableWindow(accept.maxTimeoutSeconds)) return false;
+  if (expected.maxTimeoutSeconds !== null && accept.maxTimeoutSeconds !== expected.maxTimeoutSeconds) return false;
   const amounts = amountsOf(accept);
   if (amounts === null || amounts.length === 0) return false;
   return amounts.every((amount) => {
@@ -543,8 +568,13 @@ async function releaseVerifiedAccept(upstream: Response, verdict: VeyraVerdictRe
   if (headerAccepts ? !headerMatch : !bodyMatch) {
     return {
       code: "challenge_mismatch",
-      detail: "No accept in the seller's 402 matches the scheme, network, asset, payee and amount Veyra evaluated. Every amount an accept states (amount and maxAmountRequired) must be that amount.",
-      meta: { payTo: expected.payTo, amountAtomic: expected.amountAtomic ?? "0", network: expected.network },
+      detail: "No accept in the seller's 402 matches the scheme, network, asset, payee and amount Veyra evaluated. Every amount an accept states (amount and maxAmountRequired) must be that amount, and its maxTimeoutSeconds must be a whole number of seconds written as a number, the one Veyra evaluated.",
+      meta: {
+        payTo: expected.payTo,
+        amountAtomic: expected.amountAtomic ?? "0",
+        network: expected.network,
+        maxTimeoutSeconds: expected.maxTimeoutSeconds,
+      },
     };
   }
 

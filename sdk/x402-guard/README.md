@@ -10,7 +10,7 @@ A fail-closed `fetch` wrapper for x402 buyers. When an endpoint answers `402 Pay
 
 | Veyra's answer | What the guard does |
 | --- | --- |
-| `200`, `preflight.result: "pass"` | Returns a rebuilt `402` that holds **only** the Arc mainnet USDC accept Veyra evaluated (`preflight.offer`: scheme, network, asset, payee and amount must all match, and so must every amount the accept states, `amount` and `maxAmountRequired`). Every other accept and network is dropped from the `PAYMENT-REQUIRED` header and from the body alike, so neither an x402 v2 nor a v1 client can sign a different payee or price. |
+| `200`, `preflight.result: "pass"` | Returns a rebuilt `402` that holds **only** the Arc mainnet USDC accept Veyra evaluated (`preflight.offer`: scheme, network, asset, payee and amount must all match, and so must every amount the accept states, `amount` and `maxAmountRequired`, and its `maxTimeoutSeconds`). Every other accept and network is dropped from the `PAYMENT-REQUIRED` header and from the body alike, so neither an x402 v2 nor a v1 client can sign a different payee or price. |
 | `200`, `preflight.result: "block"` | Throws `VeyraBlockedError` with `blocking`, `notes` and `checks`. |
 | Any other `4xx` (for example `422 arc_mainnet_not_offered`, `422 no_payable_challenge`, `400 budget_invalid`) | Throws `VeyraBlockedError` with `unavailable: false`, `refusalCode` and the refusal's `preflight.blocking` when present. This is a block whatever `onVeyraUnavailable` says. |
 | A `5xx` whose JSON body carries a block `preflight` (`502 endpoint_unreachable`: Veyra could not reach the seller) | The same refusal: `unavailable: false`, a block whatever `onVeyraUnavailable` says. The seller has just answered your client, so failing to answer Veyra's probe is not a reason to fail open. |
@@ -25,7 +25,7 @@ Veyra is asked about the URL your `fetch` requested, as the URL parser reads it 
 
 And after a pass, when the seller's live `402` does not hold what Veyra evaluated:
 
-- `challenge_mismatch`: no accept matches the evaluated offer, or the `402` carries more than one distinct Arc mainnet USDC offer. An accept whose `amount` and `maxAmountRequired` differ does not match: a v2 client signs one and a v1 client the other. Every amount an accept states must be a plain decimal figure within your `budgetUsdc`.
+- `challenge_mismatch`: no accept matches the evaluated offer, or the `402` carries more than one distinct Arc mainnet USDC offer. An accept whose `amount` and `maxAmountRequired` differ does not match: a v2 client signs one and a v1 client the other. Every amount an accept states must be a plain decimal figure within your `budgetUsdc`. Its `maxTimeoutSeconds` must be a whole number of seconds written as a JSON number, and the one `preflight.offer` names: a client adds it to the current time to set how long the authorization it signs is valid, and a window written as text is joined to the time instead of added.
 - `challenge_mismatch` too when the verdict contradicts itself or your budget: `preflight.offer` names another payee than `payTo`, or another amount than `priceUsdc`, or an amount above `budgetUsdc`. The guard does not rely on the server alone to keep your budget.
 - `challenge_unreadable`: a `PAYMENT-REQUIRED` header is present but is not a base64 JSON challenge with an `accepts` array (it is never passed through), or neither the header (x402 v2) nor the body (x402 v1) has readable accepts.
 
@@ -82,6 +82,7 @@ The behaviour changes in ways callers of 0.1.0 can notice, so this is a minor re
 
 - On pass, the returned `402` holds only the evaluated Arc accept, in the `PAYMENT-REQUIRED` header and in the body. 0.1.0 returned the seller's `402` untouched.
 - Every amount an accept states must match: an accept whose `amount` and `maxAmountRequired` differ is a `challenge_mismatch`.
+- The accept's `maxTimeoutSeconds` must be a whole number of seconds written as a number, and the one `preflight.offer` names; otherwise it is a `challenge_mismatch`.
 - `preflight.offer` must agree with the verdict's `payTo` and `priceUsdc` and stay within `budgetUsdc`; otherwise nothing is released.
 - A `PAYMENT-REQUIRED` header that cannot be decoded, or whose `accepts` is not an array, is `challenge_unreadable`. It is never passed through.
 - Any `4xx` refusal from Veyra is a block, even with `onVeyraUnavailable: "allow"`, and so is a `5xx` that carries a block preflight (`502 endpoint_unreachable`). 0.1.0 treated refusals as "Veyra unavailable".

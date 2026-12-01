@@ -809,3 +809,46 @@ test("R2-G5: an offer that disagrees with payTo or priceUsdc, or exceeds the bud
   const res = await release(passVerdict(), [arcAccept()], 1);
   assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [arcAccept()]);
 });
+
+/* ---- round 3: what a pass may release ---- */
+
+test("A3-T1: an accept whose window is not the whole number of seconds Veyra evaluated is not released", async () => {
+  const release = (accept: Accept, offer: Record<string, unknown> = {}) => {
+    const { fetchImpl } = stub(() => v2Response([accept]), () => Response.json(passVerdict(offer)));
+    return guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl });
+  };
+  const mismatch = (error: VeyraBlockedError) => {
+    assert.equal(error.unavailable, false);
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+  };
+  // @x402/evm signs validBefore = now + maxTimeoutSeconds: the text "60" is joined to the time, not added.
+  for (const window of ["60", 60.5, 0, -60, null, [60], 2 ** 60, undefined]) {
+    await rejectsBlocked(release(arcAccept({ maxTimeoutSeconds: window })), (error) => {
+      mismatch(error);
+      assert.match(error.blocking[0]?.detail ?? "", /maxTimeoutSeconds/);
+    });
+  }
+  // A whole number of seconds that is not the one evaluated is not released either.
+  await rejectsBlocked(release(arcAccept({ maxTimeoutSeconds: 3600 })), mismatch);
+  // A verdict whose offer names a window that is not a whole number releases nothing.
+  for (const named of ["60", 60.5, -1]) {
+    await rejectsBlocked(release(arcAccept(), { maxTimeoutSeconds: named }), (error) => {
+      mismatch(error);
+      assert.match(error.blocking[0]?.detail ?? "", /maxTimeoutSeconds in preflight\.offer/);
+    });
+  }
+  // A verdict that names no window (an older server) still needs one a client signs as written.
+  const older = await release(arcAccept({ maxTimeoutSeconds: 3600 }), { maxTimeoutSeconds: null });
+  assert.deepEqual(decode(older.headers.get("payment-required")).accepts, [arcAccept({ maxTimeoutSeconds: 3600 })]);
+  await rejectsBlocked(release(arcAccept({ maxTimeoutSeconds: "3600" }), { maxTimeoutSeconds: null }), mismatch);
+
+  // The evaluated window is released, and the stock client signs an authorization that ends within it.
+  const released = await release(arcAccept());
+  const { signer } = offlineSigner();
+  const http = new x402HTTPClient(registerExactEvmScheme(new x402Client(), { signer }));
+  const before = Math.floor(Date.now() / 1000);
+  const payload = await http.createPaymentPayload(http.getPaymentRequiredResponse((name) => released.headers.get(name)));
+  const { authorization } = payload.payload as unknown as Eip3009Payload;
+  assert.equal(authorization.to, getAddress(payee));
+  assert.ok(BigInt(authorization.validBefore) <= BigInt(before + 60 + 5), `validBefore ${authorization.validBefore}`);
+});
