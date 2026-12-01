@@ -293,7 +293,22 @@ function withTimeout<T>(promise: PromiseLike<T>, fallback: T): Promise<T> {
  * because a caller asked (see PUBLIC_VERDICT_CANDIDATE_PREFIX), so one request
  * after a payee swap would make the swap the baseline. With no saved check the
  * comparison is reported as not made (no_saved_check).
+ *
+ * The keys are tried in order: the URL that was probed, as the index files
+ * listings, then the normalized resource. A reference the first key lacks
+ * comes from the second, so a stray trailing slash still meets the listing it
+ * stands for; an unreadable first key stays unavailable.
  */
+async function loadArcIndexReferences(resourceKeys: readonly string[]): Promise<ArcIndexReferences> {
+  const [first, second] = [...new Set(resourceKeys)];
+  if (second === undefined) return loadArcIndexReference(first);
+  const [exact, fallback] = await Promise.all([loadArcIndexReference(first), loadArcIndexReference(second)]);
+  return {
+    catalog: exact.catalog.status === "absent" ? fallback.catalog : exact.catalog,
+    lastCheck: exact.lastCheck.status === "absent" ? fallback.lastCheck : exact.lastCheck,
+  };
+}
+
 async function loadArcIndexReference(resourceKey: string): Promise<ArcIndexReferences> {
   const unavailable: ArcIndexReferences = {
     catalog: { status: "error", source: "arc_offer_index" },
@@ -467,7 +482,7 @@ export async function computeTrustApiVerdict(input: {
   const resourceKey = resourceKeyFor(method, resource);
   /* The Arc index keys a listing by its URL as listed, trailing slash kept,
      so the catalogue row and the saved checks are looked up by the URL that
-     was probed. */
+     was probed first, then by the normalized resource. */
   const indexKey = resourceKeyFor(method, probedUrl);
 
   const historyPromise = loadEndpointObservations(resourceKey, ENDPOINT_HISTORY_LIMIT, publicChallenge ? {
@@ -481,7 +496,7 @@ export async function computeTrustApiVerdict(input: {
     ? Promise.resolve(isReferences(input.arcIndexReference)
       ? input.arcIndexReference
       : referencesFromLegacy(input.arcIndexReference))
-    : publicChallenge ? loadArcIndexReference(indexKey) : Promise.resolve(noReferences);
+    : publicChallenge ? loadArcIndexReferences([indexKey, resourceKey]) : Promise.resolve(noReferences);
   const [history, arcIndexReference] = await Promise.all([historyPromise, arcIndexPromise]);
   const lastObservation = (publicChallenge
     ? history.find((row) => row.observed_pay_to && isAddress(row.observed_pay_to) && row.observed_price_usdc !== null)

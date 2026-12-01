@@ -766,11 +766,11 @@ test("a trailing slash and a query are probed as given, and the index is read by
     assert.equal(slash.probedUrl, slashUrl);
     assert.equal(slash.resource, bareUrl, "resource stays the normalized identity");
     assert.equal(slash.resourceKey, resourceKeyFor("GET", bareUrl));
-    const indexQuery = log.find((entry) => entry.table === "arc_offer_index");
-    assert.deepEqual(indexQuery?.filters.find((filter) => filter.column === "resource_key")?.value, resourceKeyFor("GET", slashUrl),
-      "the catalogue row is looked up under the key the index files it by, slash kept");
-    const checksQuery = log.find((entry) => entry.table === "arc_offer_checks");
-    assert.deepEqual(checksQuery?.filters.find((filter) => filter.column === "resource_key")?.value, resourceKeyFor("GET", slashUrl));
+    const keysRead = (table: string) => log.filter((entry) => entry.table === table)
+      .map((entry) => entry.filters.find((filter) => filter.column === "resource_key")?.value);
+    assert.deepEqual(keysRead("arc_offer_index"), [resourceKeyFor("GET", slashUrl), resourceKeyFor("GET", bareUrl)],
+      "the catalogue row is looked up under the key the index files it by, slash kept, then under the identity");
+    assert.deepEqual(keysRead("arc_offer_checks"), [resourceKeyFor("GET", slashUrl), resourceKeyFor("GET", bareUrl)]);
 
     requested.length = 0;
     const bare = await verdictFor(serve, { resource: bareUrl, arcIndexReference: undefined });
@@ -782,6 +782,33 @@ test("a trailing slash and a query are probed as given, and the index is read by
     const query = await verdictFor(serve, { resource: "https://Seller.example.test:443/quote?b=2&a=1#frag", arcIndexReference: undefined });
     assert.deepEqual([...new Set(requested)], ["https://seller.example.test/quote?b=2&a=1"], "query order kept; host case, default port and fragment dropped");
     assert.equal(query.resource, "https://seller.example.test/quote?a=1&b=2");
+  } finally {
+    setByoaClientForTesting(null);
+  }
+
+  /* The listing filed under the probed URL is the reference; one filed only
+     under the identity still serves when the probed URL has none. */
+  const byKey = (rows: Record<string, unknown[]>) => (filters: Filter[]) => ({
+    data: rows[String(filters.find((filter) => filter.column === "resource_key")?.value)] ?? [],
+    error: null,
+  });
+  setByoaClientForTesting(fakeDb({
+    arc_offer_index: byKey({
+      [resourceKeyFor("GET", slashUrl)]: [{ listed_payee: payToB, listed_at: "2026-11-30T12:00:00Z" }],
+      [resourceKeyFor("GET", bareUrl)]: [{ listed_payee: payToA, listed_at: "2026-11-30T12:00:00Z" }],
+    }),
+    arc_offer_checks: byKey({
+      [resourceKeyFor("GET", bareUrl)]: [{ live_payee: payToA, live_amount: "100000", checked_at: "2026-11-30T10:00:00Z" }],
+    }),
+  }));
+  try {
+    const exactFirst = await verdictFor(serve, { resource: slashUrl, arcIndexReference: undefined });
+    const catalogue = exactFirst.preflight.checks.find((entry) => entry.code === "payto_differs_from_catalog");
+    assert.equal(catalogue?.status, "clear", "the /quote/ listing names B, as /quote/ answers");
+    assert.equal(catalogue?.reference?.value, payToB);
+    const saved = exactFirst.preflight.checks.find((entry) => entry.code === "payto_differs_from_last_check");
+    assert.equal(saved?.status, "tripped", "with no saved check of /quote/, the one of /quote (A) is compared, and differs");
+    assert.equal(saved?.reference?.value, payToA);
   } finally {
     setByoaClientForTesting(null);
   }
