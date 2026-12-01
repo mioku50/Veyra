@@ -2037,6 +2037,16 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   font-variant-numeric: tabular-nums;
 }
 
+/* "at least" above a gauge whose read stopped at the row cap. */
+.ins-idx-floor {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
 .ins-idx-sub {
   color: var(--ink-3);
   font-family: var(--font-mono);

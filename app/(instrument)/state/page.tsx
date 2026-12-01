@@ -4,8 +4,16 @@ import Link from "next/link";
 import { BarList } from "@/components/instrument/bar-list";
 import { formatUtcMinute } from "@/components/instrument/format";
 import { SectionHeader, WindowBadge } from "@/components/instrument/section-header";
-import { formatInt, formatShare, readStateView } from "@/components/instrument/state-view";
+import {
+  countText,
+  formatInt,
+  formatShare,
+  readSincePrior,
+  readStateView,
+  sincePriorIsLowerBound,
+} from "@/components/instrument/state-view";
 import { BRAND } from "@/lib/brand";
+import { ARC_INDEX_WINDOW_ROW_CAP } from "@/lib/discovery/arc-offer-index";
 import { ARC_STATE_SQL_GITHUB_URL, ARC_STATE_SQL_PATH } from "@/lib/discovery/arc-state";
 import { getCachedArcStatePayload } from "@/lib/discovery/arc-state-cache";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
@@ -78,6 +86,14 @@ export default async function StateOfArcX402Page() {
   const pairs = view?.payeeChangePairs ?? null;
   const index7d = report?.index7d ?? null;
   const index7dAsOf = index7d ? formatUtcMinute(index7d.asOf) : null;
+  // The 7-day read stopped at its row cap: its counts are lower bounds.
+  const index7dFloor = index7d?.truncated === true;
+  /* Since the prior snapshot: when checks from before it were already deleted
+     (they are kept 30 days), the transition counts start at coverageFrom and
+     are lower bounds. */
+  const sincePrior = readSincePrior(report);
+  const sinceFloor = sincePriorIsLowerBound(sincePrior);
+  const sinceFrom = formatUtcMinute(sincePrior?.coverageFrom);
 
   return (
     <main className="ins-wrap ins-state">
@@ -295,13 +311,23 @@ export default async function StateOfArcX402Page() {
               <div>
                 <h3 className="ins-subhead">Since the prior stored snapshot</h3>
                 {report.changes.sincePriorSnapshot ? (
-                  <p className="ins-fine">
+                  <p className="ins-fine" data-testid="state-since-prior">
                     Compared with the {report.changes.sincePriorSnapshot.priorSnapshotMonth.slice(0, 7)} snapshot:
                     listings {intDelta(report.changes.sincePriorSnapshot.listingsDelta)}, hosts{" "}
                     {intDelta(report.changes.sincePriorSnapshot.distinctHostsDelta)}, drift rate{" "}
                     {rateDelta(report.changes.sincePriorSnapshot.driftAnyRateDelta)};{" "}
-                    {formatInt(report.changes.sincePriorSnapshot.payeeChangeEventsSincePrior)} payee and{" "}
-                    {formatInt(report.changes.sincePriorSnapshot.priceChangeEventsSincePrior)} price transitions since.
+                    {sinceFloor ? (
+                      <>
+                        {countText(report.changes.sincePriorSnapshot.payeeChangeEventsSincePrior, true)} payee and{" "}
+                        {countText(report.changes.sincePriorSnapshot.priceChangeEventsSincePrior, true)} price transitions
+                        since {sinceFrom ?? "the oldest check still kept"} (older checks were deleted).
+                      </>
+                    ) : (
+                      <>
+                        {formatInt(report.changes.sincePriorSnapshot.payeeChangeEventsSincePrior)} payee and{" "}
+                        {formatInt(report.changes.sincePriorSnapshot.priceChangeEventsSincePrior)} price transitions since.
+                      </>
+                    )}
                   </p>
                 ) : (
                   <p className="ins-fine">
@@ -414,8 +440,20 @@ export default async function StateOfArcX402Page() {
                 ["Active listings, hosts, prices, sources, methods", `${listingsDays} days`, computedAt, "overview.listings, pricing, concentration, sources, methods"],
                 ["Unpaid checks, liveness, latency", `${checksDays} days`, computedAt, "overview.checksInWindow, liveness, latency"],
                 ["Catalogue drift and payee pairs", `${checksDays} days`, computedAt, "drift, drift.payeeChangePairs"],
-                ["Changes since the prior snapshot", "since the prior stored month", computedAt, "changes.sincePriorSnapshot"],
-                ["Home page index gauges", "7 days", index7dAsOf, "index7d"],
+                [
+                  "Changes since the prior snapshot",
+                  sinceFloor ? `since ${sinceFrom ?? "the oldest check still kept"}; lower bounds` : "since the prior stored month",
+                  computedAt,
+                  "changes.sincePriorSnapshot",
+                ],
+                [
+                  "Home page index gauges",
+                  index7dFloor
+                    ? `7 days; lower bounds (a read stopped at its cap of ${formatInt(ARC_INDEX_WINDOW_ROW_CAP)} rows)`
+                    : "7 days",
+                  index7dAsOf,
+                  "index7d",
+                ],
               ].map(([figure, window, at, key]) => (
                 <tr key={figure as string}>
                   <td>{figure}</td>

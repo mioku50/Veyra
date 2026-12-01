@@ -234,11 +234,19 @@ export function countText(value: number, lowerBound: boolean): string {
   return lowerBound ? `at least ${formatInt(value)}` : formatInt(value);
 }
 
-/** "1,368 checks covering 1,003 of 4,955 listings (20.2%)", or "coverage not reported". */
+/**
+ * "1,368 checks covering 1,003 of 4,955 listings (20.2%)", or "coverage not
+ * reported". When the read stopped at the row cap every count is a lower
+ * bound and the share of two lower bounds means nothing, so none is given.
+ */
 export function coverageLine(index: IndexView): string {
   const { checks7d, checkedEndpoints7d, listings } = index;
   if (checks7d === null || checkedEndpoints7d === null || listings === null || listings <= 0) {
     return "coverage not reported";
+  }
+  if (index.truncated === true) {
+    return `${countText(checks7d, true)} checks covering ${countText(checkedEndpoints7d, true)} of `
+      + `${countText(listings, true)} listings (the read stopped at the row cap, so no share is given)`;
   }
   return `${formatInt(checks7d)} checks covering ${formatInt(checkedEndpoints7d)} of ${formatInt(listings)} listings (${formatShare(checkedEndpoints7d / listings)})`;
 }
@@ -280,4 +288,33 @@ export function listTruncatedNote(input: { readCapped: boolean; pagesEnd: boolea
   if (input.pagesEnd) parts.push(`Page links stop at page ${input.lastPage}.`);
   parts.push("Search by host or path, or pick a method, to narrow the list.");
   return parts.join(" ");
+}
+
+/** "since the prior snapshot" counts, with how far back the checks behind them reach. */
+export type SincePriorView = {
+  priorSnapshotMonth: string | null;
+  payeeChangeEvents: number | null;
+  priceChangeEvents: number | null;
+  /** True: the counts cover the whole period. False: older checks were
+   *  deleted, so the counts are lower bounds from coverageFrom. Null: not said. */
+  complete: boolean | null;
+  coverageFrom: string | null;
+};
+
+/** changes.sincePriorSnapshot, read field by field; null when there is none. */
+export function readSincePrior(report: unknown): SincePriorView | null {
+  if (!isObject(report) || !isObject(report.changes) || !isObject(report.changes.sincePriorSnapshot)) return null;
+  const since = report.changes.sincePriorSnapshot;
+  return {
+    priorSnapshotMonth: str(since.priorSnapshotMonth),
+    payeeChangeEvents: num(since.payeeChangeEventsSincePrior),
+    priceChangeEvents: num(since.priceChangeEventsSincePrior),
+    complete: typeof since.complete === "boolean" ? since.complete : null,
+    coverageFrom: iso(since.coverageFrom),
+  };
+}
+
+/** True only when the report says older checks were deleted: the counts are then lower bounds. */
+export function sincePriorIsLowerBound(view: SincePriorView | null): boolean {
+  return view?.complete === false;
 }

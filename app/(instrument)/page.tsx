@@ -22,6 +22,7 @@ import {
   readIndexView,
   readStateView,
 } from "@/components/instrument/state-view";
+import { ARC_INDEX_WINDOW_ROW_CAP } from "@/lib/discovery/arc-offer-index";
 import { getCachedArcOfferIndexSummary } from "@/lib/discovery/arc-offer-summary-cache";
 import { getCachedArcStateReport } from "@/lib/discovery/arc-state-cache";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
@@ -57,9 +58,23 @@ export const metadata: Metadata = {
  * BLOCK examples are stored production responses, tagged EXPIRED, never a
  * live answer.
  */
+/** One index gauge. When the read behind it stopped at the row cap the count
+ *  is a lower bound, and the gauge says "at least" above the figure. */
+function CountGauge({ value, lowerBound }: { value: number | null; lowerBound: boolean }) {
+  if (value === null) return <dd>—</dd>;
+  return (
+    <dd>
+      {lowerBound ? <small className="ins-idx-floor">at least </small> : null}
+      {formatInt(value)}
+    </dd>
+  );
+}
+
 export default async function HomePage() {
   const [summary, report] = await Promise.all([getCachedArcOfferIndexSummary(), getCachedArcStateReport()]);
   const index = readIndexView(summary);
+  // The 7-day read stopped at its row cap: every count below is a lower bound.
+  const indexFloor = index?.truncated === true;
   const state = readStateView(report);
   const dataLine = payeeDataLine(state);
   const passIssued = formatUtcSecond(EXAMPLE_PASS.view.issuedAt);
@@ -170,26 +185,35 @@ export default async function HomePage() {
           n="04"
           id="index-heading"
           title="Observed Arc x402 index"
-          meta={index?.asOf ? <>7-day window · as of {formatUtcMinute(index.asOf)}</> : "not reported"}
+          meta={
+            index?.asOf ? (
+              <>
+                7-day window · as of {formatUtcMinute(index.asOf)}
+                {indexFloor ? " · lower bounds" : ""}
+              </>
+            ) : (
+              "not reported"
+            )
+          }
         />
         {index ? (
           <>
             <dl className="ins-idx">
               <div>
                 <dt className="ins-label">Arc Mainnet listings</dt>
-                <dd>{index.listings !== null ? formatInt(index.listings) : "—"}</dd>
+                <CountGauge value={index.listings} lowerBound={indexFloor} />
                 <span className="ins-idx-sub">catalogued offers</span>
               </div>
               <div>
                 <dt className="ins-label">Distinct hosts</dt>
-                <dd>{index.hosts !== null ? formatInt(index.hosts) : "—"}</dd>
+                <CountGauge value={index.hosts} lowerBound={indexFloor} />
                 <span className="ins-idx-sub">hostnames, not operators</span>
               </div>
               <div>
                 <dt className="ins-label">
                   Unpaid checks <WindowBadge days={7} />
                 </dt>
-                <dd>{index.checks7d !== null ? formatInt(index.checks7d) : "—"}</dd>
+                <CountGauge value={index.checks7d} lowerBound={indexFloor} />
                 <span className="ins-idx-sub">probes, no payment</span>
               </div>
               <div>
@@ -199,7 +223,7 @@ export default async function HomePage() {
                 <dd>{index.arcChallengeRate7d !== null ? formatShare(index.arcChallengeRate7d) : "—"}</dd>
                 <span className="ins-idx-sub">
                   {index.arcChallengeChecks7d !== null && index.checks7d !== null
-                    ? `${formatInt(index.arcChallengeChecks7d)} of ${formatInt(index.checks7d)} checks`
+                    ? `${formatInt(index.arcChallengeChecks7d)} of ${indexFloor ? "the " : ""}${formatInt(index.checks7d)} checks${indexFloor ? " read" : ""}`
                     : "not reported"}
                 </span>
               </div>
@@ -208,6 +232,12 @@ export default async function HomePage() {
               Sample: {coverageLine(index)}. Refreshed every 10 minutes from unpaid endpoint checks; no USDC is
               spent and delivery after payment is not tested. Observed by Veyra.
             </p>
+            {indexFloor ? (
+              <p className="ins-fine" role="note" data-testid="index-lower-bounds">
+                The 7-day read stopped at its cap of {formatInt(ARC_INDEX_WINDOW_ROW_CAP)} rows, so these counts are
+                lower bounds, and the valid-challenge rate is over the checks that were read.
+              </p>
+            ) : null}
           </>
         ) : (
           <p className="ins-fine" role="status">

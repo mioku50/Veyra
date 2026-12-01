@@ -58,11 +58,14 @@ import {
 import { HOME_LEDE } from "../lib/home-metadata.ts";
 import {
   countText,
+  coverageLine,
   latestCheckLabel,
   listTruncatedNote,
   payeeDataLine,
   readIndexView,
+  readSincePrior,
   readStateView,
+  sincePriorIsLowerBound,
 } from "../components/instrument/state-view.ts";
 import {
   PREFLIGHT_MEANING_SENTENCE,
@@ -1016,3 +1019,27 @@ assert.equal(capped?.truncated, true);
 assert.equal(readIndexView({ listings: 1 })?.truncated, null, "an older summary does not say");
 
 console.log("[instrument-ui-test] passed: /check on the safety index data (method applied by the query, latestCheck cell and a failed read, list truncated note, lower-bound counts)");
+
+/* ── Lower bounds when a read is incomplete: home index gauges and /state ── */
+assert.equal(coverageLine(capped!), "at least 25,000 checks covering at least 12,000 of at least 25,000 listings (the read stopped at the row cap, so no share is given)");
+assert.equal(coverageLine({ ...capped!, truncated: false }), "25,000 checks covering 12,000 of 25,000 listings (48.0%)");
+assert(homePage.includes("<CountGauge value={index.listings} lowerBound={indexFloor} />")
+  && homePage.includes("<CountGauge value={index.checks7d} lowerBound={indexFloor} />"), "the home gauges show lower bounds");
+assert(homePage.includes('<small className="ins-idx-floor">at least </small>'), "a capped gauge says at least");
+
+// /state: since-prior counts are lower bounds from coverageFrom when older checks were deleted.
+const sinceOf = (extra: Record<string, unknown>) => readSincePrior({ changes: { sincePriorSnapshot: {
+  priorSnapshotMonth: "2026-11-01", payeeChangeEventsSincePrior: 3, priceChangeEventsSincePrior: 5, ...extra } } });
+assert.equal(sincePriorIsLowerBound(sinceOf({ complete: false, coverageFrom: "2026-11-02T00:00:00.000Z" })), true);
+assert.equal(sinceOf({ complete: false, coverageFrom: "2026-11-02T00:00:00.000Z" })?.coverageFrom, "2026-11-02T00:00:00.000Z");
+assert.equal(sincePriorIsLowerBound(sinceOf({ complete: true, coverageFrom: "2026-10-29T00:00:00.000Z" })), false);
+assert.equal(sincePriorIsLowerBound(sinceOf({})), false, "an older payload that does not say keeps the plain wording");
+assert.equal(sinceOf({ complete: "no" })?.complete, null, "complete is read defensively");
+assert.equal(readSincePrior({ changes: { sincePriorSnapshot: null } }), null);
+assert(statePage.includes("(older checks were deleted)") && statePage.includes("countText(report.changes.sincePriorSnapshot.payeeChangeEventsSincePrior, true)"),
+  "/state says the since-prior counts are lower bounds");
+assert(statePage.includes("sinceFloor ? `since ${sinceFrom"), "the colophon names coverageFrom when the counts are lower bounds");
+assert(statePage.includes("index7d?.truncated === true") && statePage.includes("lower bounds (a read stopped at its cap"),
+  "the colophon marks the 7-day index as lower bounds when truncated");
+
+console.log("[instrument-ui-test] passed: lower bounds (home index gauges and coverage line, /state colophon and since-prior coverage)");
