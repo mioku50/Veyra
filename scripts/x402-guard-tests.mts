@@ -440,3 +440,51 @@ test("the caller's abort propagates and is never turned into allow", async () =>
   );
   assert.equal(verdictSignal?.aborted, true);
 });
+
+/* ---- every amount an accept states ---- */
+
+test("G-1: a v1 body accept whose maxAmountRequired differs from the evaluated amount is not released", async () => {
+  const split = { ...arcAccept(), maxAmountRequired: "4000000" };
+  const { fetchImpl } = stub(
+    () => Response.json({ x402Version: 1, error: "X-PAYMENT header is required", accepts: [split] }, { status: 402 }),
+    () => Response.json(passVerdict()),
+  );
+  // A v1 client signs maxAmountRequired: 4 USDC on a 1 USDC budget.
+  await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl }), (error) => {
+    assert.equal(error.unavailable, false);
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+    assert.match(error.blocking[0]?.detail ?? "", /maxAmountRequired/);
+  });
+});
+
+test("G-6: x402Version 1 inside the PAYMENT-REQUIRED header with an amount/maxAmountRequired split is not released", async () => {
+  const header = encode({ x402Version: 1, accepts: [{ ...arcAccept(), maxAmountRequired: "4000000" }] });
+  const { fetchImpl } = stub(
+    () => new Response("{}", { status: 402, headers: { "PAYMENT-REQUIRED": header } }),
+    () => Response.json(passVerdict()),
+  );
+  await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl }), (error) => {
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+  });
+});
+
+test("an accept that states the same figure twice is released, and a zero quote checks both figures against the budget", async () => {
+  const agreeing = { ...arcAccept(), maxAmountRequired: "0100000" };
+  const same = stub(() => v2Response([agreeing]), () => Response.json(passVerdict()));
+  const res = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl: same.fetchImpl });
+  assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [agreeing]);
+
+  const zero = { amountAtomic: "0" };
+  const within = stub(() => v2Response([{ ...arcAccept({ amount: "50000" }), maxAmountRequired: "90000" }]), () => Response.json(passVerdict(zero)));
+  await guardedFetch(resource, { method: "POST" }, { budgetUsdc: 0.1, verdictUrl, fetchImpl: within.fetchImpl });
+  const over = stub(() => v2Response([{ ...arcAccept({ amount: "50000" }), maxAmountRequired: "4000000" }]), () => Response.json(passVerdict(zero)));
+  await rejectsBlocked(
+    guardedFetch(resource, { method: "POST" }, { budgetUsdc: 0.1, verdictUrl, fetchImpl: over.fetchImpl }),
+    (error) => assert.equal(error.blocking[0]?.code, "challenge_mismatch"),
+  );
+  const unreadable = stub(() => v2Response([{ ...arcAccept(), maxAmountRequired: { value: "100000" } }]), () => Response.json(passVerdict()));
+  await rejectsBlocked(
+    guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl: unreadable.fetchImpl }),
+    (error) => assert.equal(error.blocking[0]?.code, "challenge_mismatch"),
+  );
+});

@@ -271,9 +271,28 @@ function lower(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-function amountOf(accept: Json): string {
-  const raw = accept.amount ?? accept.maxAmountRequired;
-  return typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw.trim() : "";
+/**
+ * Every amount an accept states. x402 v2 clients sign `amount` and v1 clients
+ * `maxAmountRequired`, so both count. null when one of them is present but is
+ * neither a string nor a number.
+ */
+function amountsOf(accept: Json): string[] | null {
+  const amounts: string[] = [];
+  for (const field of ["amount", "maxAmountRequired"] as const) {
+    const raw = accept[field];
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw === "number") amounts.push(String(raw));
+    else if (typeof raw === "string") amounts.push(raw.trim());
+    else return null;
+  }
+  return amounts;
+}
+
+/** The figures an accept states, for counting offers: one figure when they agree. */
+function amountKey(accept: Json): string {
+  const amounts = amountsOf(accept);
+  if (amounts === null) return "unreadable";
+  return [...new Set(amounts.map((amount) => atomic(amount)?.toString() ?? amount))].join("|");
 }
 
 function atomic(value: string): bigint | null {
@@ -326,15 +345,23 @@ function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): Expec
   };
 }
 
+/**
+ * Whether a client signing this accept pays exactly what Veyra evaluated. Every
+ * amount the accept states must be the evaluated amount (or, after a zero
+ * quote, within the budget), because which one is signed depends on the client.
+ */
 function matches(accept: Json, expected: ExpectedOffer): boolean {
   if (lower(accept.scheme) !== expected.scheme) return false;
   if (lower(accept.network) !== expected.network) return false;
   if (lower(accept.asset) !== expected.asset) return false;
   if (lower(accept.payTo) !== expected.payTo) return false;
-  const amount = amountOf(accept);
-  if (expected.amountAtomic !== null) return sameAmount(amount, expected.amountAtomic);
-  const value = atomic(amount);
-  return value !== null && value <= expected.maxAtomic;
+  const amounts = amountsOf(accept);
+  if (amounts === null || amounts.length === 0) return false;
+  return amounts.every((amount) => {
+    if (expected.amountAtomic !== null) return sameAmount(amount, expected.amountAtomic);
+    const value = atomic(amount);
+    return value !== null && value <= expected.maxAtomic;
+  });
 }
 
 /** Distinct Arc mainnet USDC (payee, amount) pairs a client could sign. */
@@ -343,8 +370,7 @@ function arcPairs(accepts: Json[]): string[] {
   for (const accept of accepts) {
     if (lower(accept.network) !== ARC_MAINNET_NETWORK || lower(accept.asset) !== ARC_MAINNET_USDC) continue;
     if (lower(accept.scheme) !== "exact") continue;
-    const amount = amountOf(accept);
-    pairs.add(`${lower(accept.payTo)}:${atomic(amount)?.toString() ?? amount}`);
+    pairs.add(`${lower(accept.payTo)}:${amountKey(accept)}`);
   }
   return [...pairs];
 }
@@ -397,7 +423,7 @@ async function releaseVerifiedAccept(upstream: Response, verdict: VeyraVerdictRe
   if (headerAccepts ? !headerMatch : !bodyMatch) {
     return {
       code: "challenge_mismatch",
-      detail: "No accept in the seller's 402 matches the payee, amount, network and asset Veyra evaluated.",
+      detail: "No accept in the seller's 402 matches the scheme, network, asset, payee and amount Veyra evaluated. Every amount an accept states (amount and maxAmountRequired) must be that amount.",
       meta: { payTo: expected.payTo, amountAtomic: expected.amountAtomic ?? "0", network: expected.network },
     };
   }
