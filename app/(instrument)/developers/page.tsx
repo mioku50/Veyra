@@ -169,6 +169,19 @@ export default function DevelopersPage() {
               blocks with <code>challenge_mismatch</code>. If a PAYMENT-REQUIRED header cannot be read, it blocks with{" "}
               <code>challenge_unreadable</code> and never passes that header on.
             </p>
+            <p>
+              It also blocks with <code>challenge_mismatch</code> when the answer contradicts itself or your budget:{" "}
+              <code>preflight.offer</code> names another payee than <code>payTo</code>, another amount than{" "}
+              <code>priceUsdc</code>, or more than <code>budgetUsdc</code>. It does not rely on the server alone to
+              keep your budget.
+            </p>
+            <h3>How long it waits</h3>
+            <p>
+              The guard waits up to 20 seconds for the preflight (<code>verdictTimeoutMs</code>). The preflight gives a
+              seller 10 seconds in all, then refuses it with 502 <code>endpoint_unreachable</code>, which the guard
+              treats as a block. Keep <code>verdictTimeoutMs</code> above 10 seconds: if the guard gives up first, a slow
+              seller counts as Veyra being unavailable.
+            </p>
           </div>
           <CodeBlock code={npm.code} language={npm.language} label="veyra-trust-guard example" />
         </div>

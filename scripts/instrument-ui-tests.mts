@@ -1169,9 +1169,17 @@ for (const text of [
   "blocks with <code>challenge_mismatch</code>. If a PAYMENT-REQUIRED header cannot be read, it blocks with",
   "<code>challenge_unreadable</code> and never passes that header on.",
   "Do not use 0.1.0 (or 0.0.0-stage)",
+  // As the guard README says since the round-2 safety fixes:
+  "names another payee than <code>payTo</code>, another amount than{\" \"}",
+  "or more than <code>budgetUsdc</code>",
+  "The guard waits up to 20 seconds for the preflight (<code>verdictTimeoutMs</code>)",
+  "seller 10 seconds in all, then refuses it with 502",
 ]) {
   assert(developersPage.includes(text), `/developers says: ${text}`);
 }
+// The numbers it states are the guard's and the server's own.
+assert(read("sdk/x402-guard/src/index.ts").includes("export const DEFAULT_VERDICT_TIMEOUT_MS = 20_000;"));
+assert(read("lib/x402/trust-api/verdict.ts").includes("export const PUBLIC_VERDICT_DEADLINE_MS = 10_000;"));
 for (const list of ["PREFLIGHT_CHECK_SCHEMA.properties.status.enum", "PUBLISHED_PREFLIGHT_NOTE_CODES.map", "PUBLISHED_REFERENCE_SOURCES.map"]) {
   assert(developersPage.includes(list), `the field reference lists ${list} from the API's schema`);
 }
