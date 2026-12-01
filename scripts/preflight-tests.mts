@@ -1186,6 +1186,29 @@ test("clientReadText reads a seller value the way a JavaScript client coerces it
   }
 });
 
+test("A3-N1: a network written as lists nested at any depth is read as a client coerces it, and counted", async () => {
+  const nest = (value: unknown, depth: number): unknown => {
+    let out = value;
+    for (let level = 0; level < depth; level += 1) out = [out];
+    return out;
+  };
+  for (const depth of [1, 9, 10, 50, 500, 2000]) {
+    const network = nest(ARC_MAINNET_NETWORK, depth);
+    assert.equal(clientReadText(network), ARC_MAINNET_NETWORK, `depth ${depth}`);
+    assert.equal(String(network), ARC_MAINNET_NETWORK, `depth ${depth}: String() reads it so too`);
+    const out = await quietVerdict(async () => challenge402([{ ...arcAccept(payTo9, "4000000"), network }, arcAccept(payToA, "100000")]));
+    assertPreflightInvariants(out.preflight, `depth ${depth}`);
+    assert.equal(out.preflight.result, "block", `depth ${depth}`);
+    assert.equal(statusOf(out.preflight, "multiple_arc_offers"), "tripped", `depth ${depth}`);
+    assert.equal(offersSignal(out.preflight).meta?.offers, 2, `depth ${depth}`);
+  }
+  // Deeper than String() can go is read too: that only ever counts an accept no client signs.
+  assert.equal(clientReadText(nest(ARC_MAINNET_NETWORK, 100_000)), ARC_MAINNET_NETWORK);
+  assert.equal(clientReadText([nest("eip155:", 20), nest("5042", 20)]), "eip155:,5042");
+  assert.equal(clientReadText([[null], [[undefined]], [], [{}]]), String([[null], [[undefined]], [], [{}]]));
+  assert.equal(clientReadText(nest([1, { toString: "x" }], 50)), null, "String() would throw on it at any depth");
+});
+
 test("R2-S1: an Arc accept whose network is a list is never scored, and it still counts as an offer", async () => {
   // A stock client coerces ["eip155:5042"] to Arc; its default selector takes accepts[0].
   const listed = { ...arcAccept(payToA, "99999"), network: [ARC_MAINNET_NETWORK] };

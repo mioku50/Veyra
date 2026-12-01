@@ -102,36 +102,58 @@ export function isArcMainnetNetwork(network: unknown): boolean {
   return chain !== null && Number.parseInt(chain[1], 10) === ARC_MAINNET_CHAIN_ID;
 }
 
-/**
- * The text a JavaScript x402 client reads from a seller value when it coerces
- * it, as String() or a RegExp test does: a list reads as its entries joined
- * with commas, so ["eip155:5042"] reads "eip155:5042". Null when coercing it
- * would throw (an object with its own toString, which JSON cannot make a
- * function), so no client can sign it. Nothing the seller wrote is called.
- */
-export function clientReadText(value: unknown, depth = 0): string | null {
+/** The text String() gives one JSON value that is not a list, or null when String() would throw. */
+function scalarText(value: unknown): string | null {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (value === null) return "null";
   if (value === undefined) return "undefined";
-  if (depth > 8) return null;
-  if (Array.isArray(value)) {
-    const parts: string[] = [];
-    for (const item of value) {
-      if (item === null || item === undefined) {
-        parts.push("");
-        continue;
-      }
-      const part = clientReadText(item, depth + 1);
-      if (part === null) return null;
-      parts.push(part);
-    }
-    return parts.join(",");
-  }
   if (typeof value === "object") {
     return Object.prototype.hasOwnProperty.call(value, "toString") ? null : "[object Object]";
   }
   return null;
+}
+
+/**
+ * The text a JavaScript x402 client reads from a seller value when it coerces
+ * it, as String() or a RegExp test does: a list reads as its entries joined
+ * with commas, so ["eip155:5042"] reads "eip155:5042", however deeply the
+ * lists nest. Null when coercing it would throw (an object with its own
+ * toString, which JSON cannot make a function), so no client can sign it.
+ * Nothing the seller wrote is called.
+ *
+ * The lists are walked with a stack of their own, not by recursion, so no
+ * nesting depth is read past: a cut-off would leave an accept that a client
+ * coerces to Arc mainnet out of the offer census. Where String() itself runs
+ * out of stack the text is still read, which only ever counts an accept no
+ * client can sign. The text is a small multiple of the JSON it comes from at
+ * most ("{}" reads "[object Object]"), and the probe caps that JSON.
+ */
+export function clientReadText(value: unknown): string | null {
+  if (!Array.isArray(value)) return scalarText(value);
+  const out: string[] = [];
+  const stack: Array<{ list: unknown[]; next: number }> = [{ list: value, next: 0 }];
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (frame.next >= frame.list.length) {
+      stack.pop();
+      continue;
+    }
+    const index = frame.next;
+    frame.next += 1;
+    if (index > 0) out.push(",");
+    const item = frame.list[index];
+    /* Array.prototype.join reads null and undefined entries as "". */
+    if (item === null || item === undefined) continue;
+    if (Array.isArray(item)) {
+      stack.push({ list: item, next: 0 });
+      continue;
+    }
+    const text = scalarText(item);
+    if (text === null) return null;
+    out.push(text);
+  }
+  return out.join("");
 }
 
 function arcOfferFrom(raw: Record<string, unknown>, x402Version: number | null): ArcOfferInput {
