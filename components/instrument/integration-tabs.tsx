@@ -32,10 +32,16 @@ export function IntegrationTabs({ maxBudget }: { maxBudget: number }) {
     tabs.current[next]?.focus();
   }
 
+  const headingId = `${baseId}-heading`;
   return (
-    <section className="ins-panel ins-int" aria-label="Use the check from your agent">
+    <section className="ins-panel ins-int" aria-labelledby={headingId}>
+      {/* The outline under the page's h1: this h2, then each tab's h3. The
+          panel bar shows the same words, so it is hidden from the outline. */}
+      <h2 id={headingId} className="sr-only">
+        Use it from your agent
+      </h2>
       <div className="ins-pbar">
-        <span>Use it from your agent</span>
+        <span aria-hidden="true">Use it from your agent</span>
         <span>same check · three interfaces</span>
       </div>
       <div role="tablist" aria-label="Interface" className="ins-tablist" onKeyDown={onKeyDown}>

@@ -679,12 +679,23 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   margin-top: 56px;
 }
 
+/* The source order is the phone order (headline, form, details,
+   integrations). On a wide screen the areas put the headline and its details
+   on the left, the form and the integrations on the right. */
 .ins-hero {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  gap: 56px;
+  grid-template-areas:
+    "head form"
+    "aside int";
+  gap: 20px 56px;
   align-items: start;
   padding-top: 56px;
+}
+
+.ins-hero-head {
+  grid-area: head;
+  min-width: 0;
 }
 
 .ins-hero h1 {
@@ -701,12 +712,6 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   max-width: 520px;
   color: var(--ink-2);
   font-size: 17px;
-}
-
-.ins-hero-tool {
-  display: grid;
-  gap: 20px;
-  min-width: 0;
 }
 
 .ins-steps {
@@ -747,6 +752,11 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
 @media (max-width: 999px) {
   .ins-hero {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "head"
+      "form"
+      "aside"
+      "int";
     gap: 32px;
     padding-top: 36px;
   }
@@ -843,8 +853,10 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   appearance: none;
 }
 
+/* A placeholder is a hint, not a value: the 3:1 field colour, so an empty
+   field never reads as filled in. */
 .ins-f input::placeholder {
-  color: var(--ink-3);
+  color: var(--field);
   opacity: 1;
 }
 
@@ -867,10 +879,18 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
+/* A select and its chevron. The wrapper keeps the chevron on the select's
+   line whether or not a hint follows below it. */
+.ins-f-select {
+  position: relative;
+  display: block;
+}
+
 .ins-chev {
   position: absolute;
-  right: 14px;
-  bottom: 24px;
+  right: 0;
+  top: calc(50% + 2px);
+  transform: translateY(-50%);
   pointer-events: none;
 }
 
@@ -898,6 +918,17 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   background: var(--block-wash);
   color: var(--block);
   font-size: 14px;
+}
+
+/* Run pressed on an empty field: a prompt, not a refusal, so it is ink on
+   the sunk ground rather than the block colour. */
+.ins-form-prompt {
+  /* The example button is a 44px line of its own; the text line above it
+     keeps a little room. */
+  padding-block: 6px 0;
+  border-left-color: var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
 }
 
 .ins-runrow {
@@ -1090,7 +1121,8 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
 }
 
 .ins-readout,
-.ins-noanswer {
+.ins-noanswer,
+.ins-live-readout {
   scroll-margin-top: 16px;
 }
 
@@ -1907,19 +1939,33 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
 
 /* ── Hero additions: spec row and the data line from the State report ── */
 .ins-hero-aside {
+  grid-area: aside;
   min-width: 0;
 }
 
-.ins-hero-form,
+.ins-hero-form {
+  grid-area: form;
+  min-width: 0;
+  /* /#check scrolls here; keep a little paper above the panel. */
+  scroll-margin-top: 16px;
+}
+
 .ins-hero-int {
+  grid-area: int;
   min-width: 0;
 }
 
 .ins-spec {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 28px 0 0;
+  margin: 8px 0 0;
   border-top: 1px solid var(--rule-2);
+}
+
+@media (max-width: 999px) {
+  .ins-spec {
+    margin-top: 0;
+  }
 }
 
 .ins-spec > div {

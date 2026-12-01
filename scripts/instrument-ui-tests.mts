@@ -27,6 +27,7 @@ import {
   CONDITION_SENTENCE,
   HEADLINE,
   LEGEND,
+  METHOD_AUTO_LABEL,
   NEXT_IF_YOU_PAY,
   NO_ANSWER_HEADLINE,
   PASS_DOES_NOT_MEAN,
@@ -37,6 +38,7 @@ import {
   friendlyVerdictError,
   headline,
   measurementRows,
+  methodHint,
   nextSteps,
   noAnswerCopy,
   noPayableChallengeAdvice,
@@ -584,7 +586,13 @@ for (const name of ["verdict-view.ts", "plain-language.ts", "format.ts", "readou
 assert(checkerSource.includes("readVerdictView(status, body)"), "every response goes through readVerdictView");
 assert(!checkerSource.includes("DECISION_LABELS") && !checkerSource.includes("EndpointVerdictCard"));
 assert(checkerSource.includes('"/api/x402/v1/verdict"') && checkerSource.includes('"X-Veyra-Source": "web"'));
-assert(checkerSource.includes('<option value="">Auto (GET and POST)</option>'), "method auto-detect is the default");
+// Auto-detect is the default (the first option, empty value). Its label fits a
+// half-width cell on a phone; the hint under the select says what it does.
+assert(checkerSource.includes('<option value="">{METHOD_AUTO_LABEL}</option>'), "method auto-detect is the default");
+assert.equal(METHOD_AUTO_LABEL, "Auto");
+assert.equal(methodHint(""), "tries GET and POST");
+assert.equal(methodHint("GET"), "GET only");
+assert(checkerSource.includes("aria-describedby={methodHintId}"), "the method hint describes the select");
 assert(checkerSource.includes("parsed.username || parsed.password"), "URL credentials never leave the browser");
 assert(checkerSource.includes("<ReadoutPanel") && checkerSource.includes("<NoAnswerPanel"));
 assert(!existsSync(resolve(root, "components/home/connect-agent.tsx")), "the snippets moved to integration-snippets.ts");

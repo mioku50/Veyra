@@ -3,6 +3,7 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CircleAllowlistCard } from "@/components/check/circle-allowlist-card";
+import { resultScrollBehavior } from "@/components/instrument/motion";
 import { NoAnswerPanel } from "@/components/instrument/no-answer-panel";
 import { MEASURING_LINE } from "@/components/instrument/plain-language";
 import { ReadoutPanel } from "@/components/instrument/readout-panel";
@@ -42,7 +43,7 @@ export function LiveVerdictForm({ resource, method, listedPrice, maxBudget }: Pr
   useEffect(() => {
     if (outcomeId === null) return;
     headingRef.current?.focus({ preventScroll: true });
-    headingRef.current?.closest("article")?.scrollIntoView({ block: "start", behavior: "smooth" });
+    headingRef.current?.closest("article")?.scrollIntoView({ block: "start", behavior: resultScrollBehavior() });
   }, [outcomeId]);
 
   async function check(event: FormEvent<HTMLFormElement>) {

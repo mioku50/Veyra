@@ -70,71 +70,72 @@ export default async function HomePage() {
       <NovaReturnBanner />
 
       <CheckSession>
-        <section className="ins-hero" id="check" aria-labelledby="home-headline">
-          <div className="ins-hero-copy">
-            <div className="ins-hero-head">
-              <p className="ins-label">§01 — Free x402 preflight · Arc Mainnet</p>
-              <h1 id="home-headline">{HOME_HEADLINE}.</h1>
-              <p className="ins-lede">{HOME_LEDE}</p>
-            </div>
-            <div className="ins-hero-aside">
-              <dl className="ins-spec">
-                <div>
-                  <dt className="ins-label">Cost</dt>
-                  <dd>0 USDC</dd>
-                </div>
-                <div>
-                  <dt className="ins-label">Probes</dt>
-                  <dd>unpaid</dd>
-                </div>
-                <div>
-                  <dt className="ins-label">Output</dt>
-                  <dd>pass / block</dd>
-                </div>
-                <div>
-                  <dt className="ins-label">Valid for</dt>
-                  <dd>5 min</dd>
-                </div>
-              </dl>
-              <ol className="ins-steps" aria-label="How the check works">
-                <li>
-                  <b>Probe</b>Unpaid requests, no payment header.
-                </li>
-                <li>
-                  <b>Read the 402</b>Network, price, payee, method.
-                </li>
-                <li>
-                  <b>Compare</b>Your budget; catalogue and saved checks when they exist.
-                </li>
-                <li>
-                  <b>Answer</b>PASS, or BLOCK with the codes.
-                </li>
-              </ol>
-              {dataLine ? (
-                <p className="ins-dataline">
-                  <span className="ins-label">
-                    From the State of Arc x402 · {dataLine.windowDays}-day window
-                    {dataLine.computedAt ? ` · computed ${formatUtcMinute(dataLine.computedAt)}` : ""}
-                  </span>
-                  {dataLine.text}{" "}
-                  <Link className="ins-link" href="/state">
-                    Read the breakdown
-                  </Link>
-                </p>
-              ) : null}
-            </div>
+        {/* Source order is the phone order: headline, the form, then the
+            details and the integrations. On a wide screen the grid puts the
+            headline and details on the left and the form and integrations on
+            the right (styles/instrument.css, .ins-hero). */}
+        <section className="ins-hero" aria-labelledby="home-headline">
+          <div className="ins-hero-head">
+            <p className="ins-label">§01 — Free x402 preflight · Arc Mainnet</p>
+            <h1 id="home-headline">{HOME_HEADLINE}.</h1>
+            <p className="ins-lede">{HOME_LEDE}</p>
           </div>
-          <div className="ins-hero-tool">
-            <div className="ins-hero-form">
-              <EndpointChecker maxBudget={TRUST_API_MAX_BUDGET_USDC} />
-            </div>
-            <div className="ins-hero-int">
-              <IntegrationTabs maxBudget={TRUST_API_MAX_BUDGET_USDC} />
-            </div>
+          {/* /#check (the header's "Check") lands on the form and its URL field. */}
+          <div className="ins-hero-form" id="check">
+            <EndpointChecker maxBudget={TRUST_API_MAX_BUDGET_USDC} />
+          </div>
+          <div className="ins-hero-aside">
+            <dl className="ins-spec">
+              <div>
+                <dt className="ins-label">Cost</dt>
+                <dd>0 USDC</dd>
+              </div>
+              <div>
+                <dt className="ins-label">Probes</dt>
+                <dd>unpaid</dd>
+              </div>
+              <div>
+                <dt className="ins-label">Output</dt>
+                <dd>pass / block</dd>
+              </div>
+              <div>
+                <dt className="ins-label">Valid for</dt>
+                <dd>5 min</dd>
+              </div>
+            </dl>
+            <ol className="ins-steps" aria-label="How the check works">
+              <li>
+                <b>Probe</b>Unpaid requests, no payment header.
+              </li>
+              <li>
+                <b>Read the 402</b>Network, price, payee, method.
+              </li>
+              <li>
+                <b>Compare</b>Your budget; catalogue and saved checks when they exist.
+              </li>
+              <li>
+                <b>Answer</b>PASS, or BLOCK with the codes.
+              </li>
+            </ol>
+            {dataLine ? (
+              <p className="ins-dataline">
+                <span className="ins-label">
+                  From the State of Arc x402 · {dataLine.windowDays}-day window
+                  {dataLine.computedAt ? ` · computed ${formatUtcMinute(dataLine.computedAt)}` : ""}
+                </span>
+                {dataLine.text}{" "}
+                <Link className="ins-link" href="/state">
+                  Read the breakdown
+                </Link>
+              </p>
+            ) : null}
+          </div>
+          <div className="ins-hero-int">
+            <IntegrationTabs maxBudget={TRUST_API_MAX_BUDGET_USDC} />
           </div>
         </section>
 
-        <section id="readout" className="ins-sec" aria-label="Readout">
+        <section id="readout" className="ins-sec" aria-labelledby="readout-heading">
           <CheckReadoutSlot maxBudget={TRUST_API_MAX_BUDGET_USDC}>
             <SectionHeader
               n="02"

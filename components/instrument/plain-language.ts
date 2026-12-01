@@ -406,6 +406,19 @@ export function friendlyVerdictError(
   }
 }
 
+/** The method select's default option, short enough for a half-width cell on
+ *  a phone; the hint under it says what Auto does. */
+export const METHOD_AUTO_LABEL = "Auto";
+
+export function methodHint(method: "" | "GET" | "POST"): string {
+  return method === "" ? "tries GET and POST" : `${method} only`;
+}
+
+/** Run pressed with an empty URL field: a prompt that offers the example. The
+ *  example only fills the field; the visitor still presses Run. */
+export const EMPTY_URL_PROMPT = "Enter an endpoint URL to check, or";
+export const EMPTY_URL_USE_EXAMPLE = "fill in the example URL";
+
 /** Advice for no_payable_challenge depends on what the form asked: on
  *  Auto-detect the API already tried both methods. */
 export function noPayableChallengeAdvice(methodChosen: "" | "GET" | "POST"): string {

@@ -15,8 +15,18 @@ import {
 import Link from "next/link";
 import { EXAMPLE_RESOURCE } from "@/components/instrument/integration-snippets";
 import { NoAnswerPanel } from "@/components/instrument/no-answer-panel";
-import { MEASURING_LINE, friendlyVerdictError, noPayableChallengeAdvice } from "@/components/instrument/plain-language";
+import { resultScrollBehavior } from "@/components/instrument/motion";
+import {
+  EMPTY_URL_PROMPT,
+  EMPTY_URL_USE_EXAMPLE,
+  MEASURING_LINE,
+  METHOD_AUTO_LABEL,
+  friendlyVerdictError,
+  methodHint,
+  noPayableChallengeAdvice,
+} from "@/components/instrument/plain-language";
 import { ReadoutPanel } from "@/components/instrument/readout-panel";
+import { SectionHeader } from "@/components/instrument/section-header";
 import { readVerdictView, type VerdictView } from "@/components/instrument/verdict-view";
 
 type MethodChoice = "" | "GET" | "POST";
@@ -56,9 +66,10 @@ export function CheckSession({ children }: { children: ReactNode }) {
 
 const DEFAULT_BUDGET_USDC = 1;
 
+/** A non-empty value the API would refuse. An empty field is not an error
+ *  message of its own: the form offers the example instead (see onSubmit). */
 function clientUrlError(value: string, maxBudget: number): string | null {
   const invalid = friendlyVerdictError("resource_not_a_url", null, maxBudget, EXAMPLE_RESOURCE);
-  if (!value) return invalid;
   let parsed: URL;
   try {
     parsed = new URL(value);
@@ -80,11 +91,17 @@ function clientUrlError(value: string, maxBudget: number): string | null {
  * The free check form: target URL, method (Auto tries both), budget. It
  * POSTs to /api/x402/v1/verdict and hands the raw status and body to
  * readVerdictView; nothing here reads the policy label or the prose.
+ *
+ * The URL field starts empty and stays empty until the visitor types or asks
+ * for the example. Nothing here runs the example on its own: a check is a
+ * request someone chose to make, and the adoption counts rely on that.
  */
 export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
   const session = useContext(CheckContext);
   const urlId = useId();
   const methodId = useId();
+  const methodLabelId = useId();
+  const methodHintId = useId();
   const budgetId = useId();
   const hintId = useId();
   const errorId = useId();
@@ -94,12 +111,23 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
   const [budget, setBudget] = useState("");
   const [localPending, setLocalPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Run was pressed with an empty URL field. */
+  const [missingUrl, setMissingUrl] = useState(false);
   const [localOutcome, setLocalOutcome] = useState<CheckOutcome | null>(null);
   const sequence = useRef(0);
+  const urlRef = useRef<HTMLInputElement>(null);
 
   const pending = session ? session.pending : localPending;
   const publish = session ? session.publish : setLocalOutcome;
   const setPending = session ? session.setPending : setLocalPending;
+
+  /** Fill the field with the example. It never submits. */
+  function fillExample() {
+    setResource(EXAMPLE_RESOURCE);
+    setMethod("");
+    setError(null);
+    setMissingUrl(false);
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -107,6 +135,13 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
 
     const trimmed = resource.trim();
     setError(null);
+    setMissingUrl(false);
+
+    if (!trimmed) {
+      setMissingUrl(true);
+      urlRef.current?.focus();
+      return;
+    }
 
     const urlError = clientUrlError(trimmed, maxBudget);
     if (urlError) {
@@ -177,34 +212,48 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
           <label className="ins-f ins-f-url" htmlFor={urlId}>
             <span className="ins-label">Target URL</span>
             <input
+              ref={urlRef}
               id={urlId}
               name="resource"
               type="url"
               inputMode="url"
               value={resource}
-              onChange={(event) => setResource(event.target.value)}
+              onChange={(event) => {
+                setResource(event.target.value);
+                if (missingUrl) setMissingUrl(false);
+              }}
               placeholder={EXAMPLE_RESOURCE}
               autoComplete="off"
               spellCheck={false}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? errorId : undefined}
+              aria-invalid={error || missingUrl ? true : undefined}
+              aria-describedby={error || missingUrl ? errorId : undefined}
             />
           </label>
           <label className="ins-f" htmlFor={methodId}>
-            <span className="ins-label">Method</span>
-            <select
-              id={methodId}
-              name="method"
-              value={method}
-              onChange={(event) => setMethod(event.target.value as MethodChoice)}
-            >
-              <option value="">Auto (GET and POST)</option>
-              <option value="GET">GET</option>
-              <option value="POST">POST</option>
-            </select>
-            <svg className="ins-chev" width="12" height="8" viewBox="0 0 12 8" aria-hidden="true">
-              <path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-            </svg>
+            <span className="ins-label" id={methodLabelId}>
+              Method
+            </span>
+            <span className="ins-f-select">
+              {/* Named by the label text alone; the hint below is its description. */}
+              <select
+                id={methodId}
+                name="method"
+                value={method}
+                onChange={(event) => setMethod(event.target.value as MethodChoice)}
+                aria-labelledby={methodLabelId}
+                aria-describedby={methodHintId}
+              >
+                <option value="">{METHOD_AUTO_LABEL}</option>
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+              </select>
+              <svg className="ins-chev" width="12" height="8" viewBox="0 0 12 8" aria-hidden="true">
+                <path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              </svg>
+            </span>
+            <span className="ins-f-hint" id={methodHintId}>
+              {methodHint(method)}
+            </span>
           </label>
           <label className="ins-f" htmlFor={budgetId}>
             <span className="ins-label">Budget, USDC</span>
@@ -229,7 +278,22 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
             <span className="ins-f-hint">Arc Mainnet only</span>
           </div>
         </div>
-        {error ? (
+        {missingUrl ? (
+          <p role="alert" id={errorId} className="ins-form-error ins-form-prompt">
+            {EMPTY_URL_PROMPT}{" "}
+            <button
+              type="button"
+              className="ins-try-btn"
+              onClick={() => {
+                fillExample();
+                urlRef.current?.focus();
+              }}
+            >
+              {EMPTY_URL_USE_EXAMPLE}
+            </button>
+            .
+          </p>
+        ) : error ? (
           <p role="alert" id={errorId} className="ins-form-error">
             {error}
           </p>
@@ -246,11 +310,7 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
         <button
           type="button"
           className="ins-try-btn"
-          onClick={() => {
-            setResource(EXAMPLE_RESOURCE);
-            setMethod("");
-            setError(null);
-          }}
+          onClick={fillExample}
         >
           {EXAMPLE_RESOURCE.replace(/^https:\/\//, "")}
         </button>
@@ -267,12 +327,23 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
 /**
  * Where a live check renders when the form sits in a session. Until the first
  * check it renders its children (the expired example), so the page never
- * shows an empty slot.
+ * shows an empty slot. A live readout gets its own section heading, so the
+ * outline stays h1 → h2 → h3 when the example's heading is replaced.
  */
 export function CheckReadoutSlot({ maxBudget, children }: { maxBudget: number; children?: ReactNode }) {
   const session = useContext(CheckContext);
   if (!session || (!session.outcome && !session.pending)) return <>{children}</>;
-  return <CheckOutcomeView outcome={session.outcome} pending={session.pending} maxBudget={maxBudget} />;
+  return (
+    <div className="ins-live-readout" data-scroll-anchor="">
+      <SectionHeader
+        n="02"
+        id="readout-heading"
+        title="Your readout"
+        meta={session.pending ? "measuring · no payment header" : "live check · run it again right before you pay"}
+      />
+      <CheckOutcomeView outcome={session.outcome} pending={session.pending} maxBudget={maxBudget} />
+    </div>
+  );
 }
 
 function CheckOutcomeView({ outcome, pending, maxBudget }: { outcome: CheckOutcome | null; pending: boolean; maxBudget: number }) {
@@ -284,7 +355,9 @@ function CheckOutcomeView({ outcome, pending, maxBudget }: { outcome: CheckOutco
     const heading = headingRef.current;
     if (!heading) return;
     heading.focus({ preventScroll: true });
-    heading.closest("article")?.scrollIntoView({ block: "start", behavior: "smooth" });
+    // The section heading above the readout when there is one, else the readout.
+    const target = heading.closest("[data-scroll-anchor]") ?? heading.closest("article");
+    target?.scrollIntoView({ block: "start", behavior: resultScrollBehavior() });
   }, [outcomeId]);
 
   return (
