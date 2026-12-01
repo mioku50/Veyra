@@ -396,8 +396,17 @@ function assertOutline(headings: Array<{ level: number; text: string }>, where: 
 /** The first Tab stop is "Skip to content", visible once focused, and it
  *  moves the next Tab stop past the strip and the header. */
 async function skipLink(page: Page, where: string) {
+  // blur() alone leaves the browser's sequential focus starting point where the
+  // last focused node was (auditFocus ends on a probe link it removes), so the
+  // next Tab would continue from there. Focusing the body moves that starting
+  // point to the top of the document, as on a fresh load.
   await page.evaluate(() => {
     (document.activeElement as HTMLElement | null)?.blur?.();
+    const body = document.body;
+    const hadTabIndex = body.hasAttribute("tabindex");
+    if (!hadTabIndex) body.setAttribute("tabindex", "-1");
+    body.focus({ preventScroll: true });
+    if (!hadTabIndex) body.removeAttribute("tabindex");
     window.scrollTo(0, 0);
   });
   await page.keyboard.press("Tab");
