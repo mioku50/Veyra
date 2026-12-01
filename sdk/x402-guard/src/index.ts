@@ -262,9 +262,25 @@ function encodeChallengeHeader(value: unknown): string {
   return btoa(binary);
 }
 
-function acceptsOf(challenge: unknown): Json[] | null {
-  if (!isObject(challenge) || !Array.isArray(challenge.accepts)) return null;
-  return challenge.accepts.filter(isObject);
+/** The keys a challenge may list its accepts under. Both are rewritten on release. */
+const ACCEPT_LISTS = ["accepts", "paymentRequirements"] as const;
+
+/** The accepts a JSON body lists, as the server reads them; null when it lists none. */
+function bodyAcceptsOf(challenge: Json): Json[] | null {
+  for (const key of ACCEPT_LISTS) {
+    const list = challenge[key];
+    if (Array.isArray(list)) return list.filter(isObject);
+  }
+  return null;
+}
+
+/** The challenge with each accept list it has replaced by the one verified accept, or by none. */
+function withOnly(challenge: Json, accept: Json | null): Json {
+  const out: Json = { ...challenge };
+  for (const key of ACCEPT_LISTS) {
+    if (key in challenge) out[key] = accept ? [accept] : [];
+  }
+  return out;
 }
 
 function lower(value: unknown): string {
@@ -383,20 +399,39 @@ type GuardFailure = {
 
 /**
  * Keeps only the accept Veyra evaluated. Returns the rebuilt 402, or the reason
- * it cannot be released.
+ * it cannot be released. Fails closed: a PAYMENT-REQUIRED header the guard
+ * cannot read is never passed through, and every channel it releases (the
+ * header for x402 v2 clients, the body for v1 clients) holds the verified
+ * accept or none.
  */
 async function releaseVerifiedAccept(upstream: Response, verdict: VeyraVerdictResponse, budgetUsdc: number)
   : Promise<Response | GuardFailure> {
   const headerName = "payment-required";
   const headerValue = upstream.headers.get(headerName);
-  const headerChallenge = headerValue ? decodeChallengeHeader(headerValue) : null;
-  const headerAccepts = acceptsOf(headerChallenge);
-  const bodyText = await upstream.text();
-  let bodyChallenge: unknown = null;
-  if (bodyText.trim()) {
-    try { bodyChallenge = JSON.parse(bodyText); } catch { bodyChallenge = null; }
+  let headerChallenge: Json | null = null;
+  let headerAccepts: Json[] | null = null;
+  if (headerValue !== null && headerValue.trim() !== "") {
+    const decoded = decodeChallengeHeader(headerValue);
+    if (!isObject(decoded) || !Array.isArray(decoded.accepts)) {
+      return {
+        code: "challenge_unreadable",
+        detail: "The seller's PAYMENT-REQUIRED header is not a base64 JSON challenge with an accepts array, so what an x402 v2 client would sign there cannot be checked.",
+      };
+    }
+    headerChallenge = decoded;
+    headerAccepts = decoded.accepts.filter(isObject);
   }
-  const bodyAccepts = acceptsOf(bodyChallenge);
+  const bodyText = await upstream.text();
+  let bodyChallenge: Json | null = null;
+  if (bodyText.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(bodyText);
+      bodyChallenge = isObject(parsed) ? parsed : null;
+    } catch {
+      bodyChallenge = null;
+    }
+  }
+  const bodyAccepts = bodyChallenge ? bodyAcceptsOf(bodyChallenge) : null;
   if (!headerAccepts && !bodyAccepts) {
     return {
       code: "challenge_unreadable",
@@ -431,12 +466,16 @@ async function releaseVerifiedAccept(upstream: Response, verdict: VeyraVerdictRe
   const headers = new Headers(upstream.headers);
   headers.delete("content-length");
   headers.delete("content-encoding");
-  if (headerAccepts && isObject(headerChallenge)) {
-    headers.set(headerName, encodeChallengeHeader({ ...headerChallenge, accepts: [headerMatch] }));
+  if (headerChallenge) {
+    headers.set(headerName, encodeChallengeHeader(withOnly(headerChallenge, headerMatch)));
+  } else {
+    // A blank header carries nothing to check; it is not passed through either.
+    headers.delete(headerName);
   }
   let outBody = bodyText;
-  if (bodyAccepts && isObject(bodyChallenge)) {
-    outBody = JSON.stringify({ ...bodyChallenge, accepts: bodyMatch ? [bodyMatch] : [] });
+  if (bodyChallenge && ACCEPT_LISTS.some((key) => key in bodyChallenge)) {
+    // Filtered even when its list is unreadable, so no other accept survives in it.
+    outBody = JSON.stringify(withOnly(bodyChallenge, bodyMatch));
   }
   return new Response(outBody === "" ? null : outBody, {
     status: upstream.status,

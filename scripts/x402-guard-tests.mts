@@ -488,3 +488,80 @@ test("an accept that states the same figure twice is released, and a zero quote 
     (error) => assert.equal(error.blocking[0]?.code, "challenge_mismatch"),
   );
 });
+
+/* ---- channels the guard cannot read, and every channel it releases ---- */
+
+test("G-2: a PAYMENT-REQUIRED header the guard cannot decode is a block, never passed through", async () => {
+  const v1Body = JSON.stringify({ x402Version: 1, accepts: [{ ...arcAccept(), maxAmountRequired: "100000" }] });
+  const evilHeader = encode(v2Challenge([arcAccept({ payTo: otherPayee })]));
+  for (const header of [`${evilHeader}!`, `${encode(v2Challenge([arcAccept()]))}, ${evilHeader}`, "not a challenge", "{\"x402Version\":2"]) {
+    const { fetchImpl } = stub(
+      () => new Response(v1Body, { status: 402, headers: { "PAYMENT-REQUIRED": header, "content-type": "application/json" } }),
+      () => Response.json(passVerdict()),
+    );
+    await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl }), (error) => {
+      assert.equal(error.unavailable, false, header);
+      assert.equal(error.blocking[0]?.code, "challenge_unreadable", header);
+      assert.match(error.blocking[0]?.detail ?? "", /PAYMENT-REQUIRED/);
+    });
+  }
+});
+
+test("G-3: a header whose accepts is not an array is a block, whatever the body holds", async () => {
+  const v1Body = JSON.stringify({ x402Version: 1, accepts: [{ ...arcAccept(), maxAmountRequired: "100000" }] });
+  for (const challenge of [
+    { x402Version: 2, accepts: { 0: arcAccept({ payTo: otherPayee }) } },
+    { x402Version: 2, error: "no accepts at all" },
+    [arcAccept()],
+  ]) {
+    const { fetchImpl } = stub(
+      () => new Response(v1Body, { status: 402, headers: { "PAYMENT-REQUIRED": encode(challenge) } }),
+      () => Response.json(passVerdict()),
+    );
+    await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl }), (error) => {
+      assert.equal(error.blocking[0]?.code, "challenge_unreadable", JSON.stringify(challenge));
+    });
+  }
+});
+
+test("with a header and a body, every released channel holds only the verified accept", async () => {
+  const v1Arc = { ...arcAccept(), amount: undefined, maxAmountRequired: "100000", resource };
+  const v1Base = { ...v1Arc, network: "base", asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", payTo: otherPayee };
+  const both = stub(
+    () => new Response(JSON.stringify({ x402Version: 1, error: "pay", accepts: [v1Base, v1Arc] }), {
+      status: 402, headers: { "PAYMENT-REQUIRED": encode(v2Challenge([...otherNetworkAccepts(), arcAccept()])) },
+    }),
+    () => Response.json(passVerdict()),
+  );
+  const res = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl: both.fetchImpl });
+  assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [arcAccept()]);
+  const body = await res.json() as Record<string, unknown>;
+  assert.deepEqual(body.accepts, [JSON.parse(JSON.stringify(v1Arc))]);
+  assert.equal(body.error, "pay");
+
+  // A body list the guard cannot read, or one under paymentRequirements, is emptied, not passed through.
+  for (const sellerBody of [
+    { x402Version: 1, accepts: { 0: arcAccept({ payTo: otherPayee }) } },
+    { x402Version: 1, paymentRequirements: [v1Base] },
+  ]) {
+    const { fetchImpl } = stub(
+      () => new Response(JSON.stringify(sellerBody), { status: 402, headers: { "PAYMENT-REQUIRED": encode(v2Challenge([arcAccept()])) } }),
+      () => Response.json(passVerdict()),
+    );
+    const released = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl });
+    assert.deepEqual(decode(released.headers.get("payment-required")).accepts, [arcAccept()]);
+    const releasedBody = await released.json() as Record<string, unknown>;
+    for (const key of ["accepts", "paymentRequirements"]) {
+      if (key in sellerBody) assert.deepEqual(releasedBody[key], [], `${key} is emptied`);
+    }
+  }
+
+  // A blank header carries nothing and is dropped; the body is what gets checked.
+  const blank = stub(
+    () => new Response(JSON.stringify({ x402Version: 1, accepts: [v1Arc] }), { status: 402, headers: { "PAYMENT-REQUIRED": " " } }),
+    () => Response.json(passVerdict()),
+  );
+  const fromBody = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl: blank.fetchImpl });
+  assert.equal(fromBody.headers.get("payment-required"), null);
+  assert.equal(((await fromBody.json()) as { accepts: unknown[] }).accepts.length, 1);
+});
