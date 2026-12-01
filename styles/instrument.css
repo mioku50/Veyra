@@ -265,6 +265,14 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
     outline: 2px solid var(--ink);
     outline-offset: 2px;
   }
+
+  /* The faceplate (status strip, footer, readout head) is painted with
+     --face, which is the ink colour in both themes, so an ink ring would
+     vanish there. On the faceplate the ring takes the faceplate's own text
+     colour: paper on the dark plate, ink on the light one. */
+  [data-surface="instrument"] :is(.ins-strip, .ins-footer, .ins-ro-head) :focus-visible {
+    outline-color: var(--face-ink);
+  }
 }
 
 @layer utilities {
@@ -351,6 +359,7 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   .ins-tap {
     display: inline-flex;
     align-items: center;
+    min-width: 44px;
     min-height: 44px;
   }
 
@@ -496,15 +505,20 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
 
 .ins-links {
   display: flex;
-  gap: 22px;
+  gap: 14px;
   margin-left: auto;
   font-size: 14px;
 }
 
+/* 44 x 44 at least: a short label ("Nova") is centred in a 44px cell. The
+   4px padding plus the 14px gap keep the 22px rhythm between labels. */
 .ins-links a {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 44px;
   min-height: 44px;
+  padding-inline: 4px;
   color: var(--ink-2);
   text-decoration: none;
 }
@@ -645,6 +659,7 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
 .ins-footer li a {
   display: inline-flex;
   align-items: center;
+  min-width: 44px;
   min-height: 44px;
 }
 
