@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { blockCodeCaption } from "./plain-language";
 import { Stamp } from "./stamp";
 import type { ReadoutView } from "./verdict-view";
 
@@ -29,12 +30,9 @@ export function BlockStrip({ view }: { view: ReadoutView }) {
 
 /** Every block condition on the check, with the tripped ones solid. */
 export function BlockCodeList({ view }: { view: ReadoutView }) {
-  const { tripped, clear, notReported, total } = view.summary;
   return (
     <>
-      <p className="ins-codes-cap">
-        All {total} block conditions on this check: {tripped} tripped, {clear} clear, {notReported} not reported.
-      </p>
+      <p className="ins-codes-cap">{blockCodeCaption(view)}</p>
       <ul className="ins-codes" aria-label="Block conditions on this check">
         {view.checks.map((check) => (
           <li key={check.code} className={`ins-codes-${check.status}`}>

@@ -30,6 +30,8 @@ import type {
 import { PREFLIGHT_MEANING_SENTENCE } from "../../lib/x402/trust-api/preflight-schema.ts";
 import { formatUsdc6 } from "./format.ts";
 import {
+  CONTRACT_BLOCKING_CODES,
+  LEGACY_BLOCKING_CODES,
   LEGACY_NOT_REPORTED,
   findCheck,
   payeeStatus,
@@ -212,6 +214,23 @@ export function trippedCodes(view: ReadoutView): string[] {
 /** "0 / N block conditions tripped". N always comes from the check list. */
 export function tallyLine(view: ReadoutView): string {
   return `${view.summary.tripped} / ${view.summary.total} block conditions tripped`;
+}
+
+/**
+ * The stored home examples were captured before the API listed its checks.
+ * Said outside any fold, so a phone reader sees it too: such an answer reports
+ * only its result and what tripped, under the older condition list.
+ */
+export const LEGACY_EXAMPLE_NOTE =
+  `Captured before the API listed its checks: this older answer reports only its result and the codes that tripped, from the ${LEGACY_BLOCKING_CODES.length} conditions it had then. A live check lists all ${CONTRACT_BLOCKING_CODES.length} conditions, each as clear, tripped or not reported.`;
+
+/** The caption over a full condition list, worded by where the list comes from. */
+export function blockCodeCaption(view: Pick<ReadoutView, "checksSource" | "summary">): string {
+  const { tripped, clear, notReported, total } = view.summary;
+  if (view.checksSource === "legacy") {
+    return `This older answer names what tripped: ${tripped} of the ${total} conditions it had then. It does not report the other ${notReported}, which is not a pass of them.`;
+  }
+  return `All ${total} block conditions on this check: ${tripped} tripped, ${clear} clear, ${notReported} not reported.`;
 }
 
 /** "Evaluated x / N · y not reported". */

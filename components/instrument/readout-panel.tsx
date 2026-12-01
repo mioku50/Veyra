@@ -8,6 +8,7 @@ import { Breakable } from "./breakable";
 import { Fold } from "./fold";
 import { formatUsdc6, formatUtcClock, formatUtcSecond, shortHex } from "./format";
 import {
+  LEGACY_EXAMPLE_NOTE,
   LEGEND,
   PASS_DOES_NOT_MEAN,
   PROBED_AS_GIVEN,
@@ -118,6 +119,12 @@ export function ReadoutPanel({ view, budgetUsdc, isExample = false, capturedAt =
           <span className="ins-label">Budget</span> {budget !== null ? `${formatUsdc6(budget)} USDC` : "not reported"}
         </div>
       </div>
+
+      {isExample && view.checksSource === "legacy" ? (
+        <p className="ins-legacy-note" role="note">
+          {LEGACY_EXAMPLE_NOTE}
+        </p>
+      ) : null}
 
       <div className="ins-ro-grid">
         <div className="ins-verdict">

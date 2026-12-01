@@ -12,6 +12,7 @@ import { BlockCodeList, BlockStrip } from "@/components/instrument/block-strip";
 import { EXAMPLE_BLOCK, EXAMPLE_PASS } from "@/components/instrument/examples";
 import { formatUtcMinute, formatUtcSecond } from "@/components/instrument/format";
 import { IntegrationTabs } from "@/components/instrument/integration-tabs";
+import { LEGACY_EXAMPLE_NOTE } from "@/components/instrument/plain-language";
 import { ReadoutPanel } from "@/components/instrument/readout-panel";
 import { SectionHeader, WindowBadge } from "@/components/instrument/section-header";
 import {
@@ -176,6 +177,11 @@ export default async function HomePage() {
           title={<>Same endpoint, budget {EXAMPLE_BLOCK.budgetUsdc} USDC</>}
           meta={<>a real BLOCK{blockIssued ? ` · issued ${blockIssued}` : ""} · expired</>}
         />
+        {EXAMPLE_BLOCK.view.checksSource === "legacy" ? (
+          <p className="ins-legacy-note ins-legacy-note-solo" role="note">
+            {LEGACY_EXAMPLE_NOTE}
+          </p>
+        ) : null}
         <BlockStrip view={EXAMPLE_BLOCK.view} />
         <BlockCodeList view={EXAMPLE_BLOCK.view} />
       </section>
