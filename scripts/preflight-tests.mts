@@ -23,7 +23,8 @@ import {
 import { acceptPriceAtomic, readAcceptAmount } from "../lib/providers/x402-probe.ts";
 import { publicVerdict } from "../lib/x402/trust-api/http.ts";
 import { isArcMainnetNetwork } from "../lib/x402/trust-api/public-probe.ts";
-import { probeTargetUrl, readAccept, resourceKeyFor, TrustApiError } from "../lib/x402/trust-api/resource.ts";
+import { normalizeResourceUrl, probeTargetUrl, readAccept, resourceKeyFor, TrustApiError } from "../lib/x402/trust-api/resource.ts";
+import { redactResourceUrl } from "../lib/x402/trust-api/observations.ts";
 import { computeTrustApiVerdict } from "../lib/x402/trust-api/verdict.ts";
 
 const payToA = "0x1111111111111111111111111111111111111111";
@@ -520,7 +521,11 @@ type Filter = { op: string; column: string; value: unknown };
 type TableHandler = (filters: Filter[]) => { data: unknown[] | null; error: { code: string } | null };
 
 /** A chainable stand-in for the Supabase client that records each query. */
-function fakeDb(tables: Record<string, TableHandler>, log: Array<{ table: string; filters: Filter[] }> = []) {
+function fakeDb(
+  tables: Record<string, TableHandler>,
+  log: Array<{ table: string; filters: Filter[] }> = [],
+  inserts: Array<{ table: string; row: Record<string, unknown> }> = [],
+) {
   return {
     from(table: string) {
       const filters: Filter[] = [];
@@ -530,7 +535,10 @@ function fakeDb(tables: Record<string, TableHandler>, log: Array<{ table: string
         not: (column: string, op: string, value: unknown) => { filters.push({ op: `not.${op}`, column, value }); return builder; },
         order: () => builder,
         limit: () => builder,
-        insert: async () => ({ error: null }),
+        insert: async (row: Record<string, unknown>) => {
+          inserts.push({ table, row });
+          return { error: null };
+        },
         then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
           log.push({ table, filters });
           const handler = tables[table] ?? (() => ({ data: [], error: null }));
@@ -795,6 +803,32 @@ test("a trailing slash and a query are probed as given, and the index is read by
   // Credentials are still refused before anything is fetched.
   assert.throws(() => probeTargetUrl("https://user:pass@seller.example.test/quote/"),
     (error: unknown) => error instanceof TrustApiError && error.code === "resource_credentials_unsupported");
+});
+
+/* ---- what the public observation table keeps of a pasted URL ---- */
+
+test("a query value pasted into the verdict is never stored in the public observation table", async () => {
+  const secretUrl = "https://seller.example.test/labels?b=2&api_key=SECRET-123";
+  const inserts: Array<{ table: string; row: Record<string, unknown> }> = [];
+  setByoaClientForTesting(fakeDb({}, [], inserts));
+  try {
+    const verdict = await verdictFor(async () => challenge402([arcAccept(payToA, "100000")]), { resource: secretUrl });
+    const stored = inserts.filter((entry) => entry.table === "x402_endpoint_observations");
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].row.resource_url, "https://seller.example.test/labels?api_key=redacted&b=redacted");
+    assert(!JSON.stringify(stored).includes("SECRET-123"), "the secret is not in any stored field");
+    assert.equal(stored[0].row.resource_key, resourceKeyFor("GET", normalizeResourceUrl(secretUrl)),
+      "history still matches on the full normalized URL");
+    assert.equal(stored[0].row.candidate_id, `direct:${resourceKeyFor("GET", normalizeResourceUrl(secretUrl)).slice(0, 16)}`);
+    assert.equal(verdict.probedUrl, secretUrl, "the caller's own answer still names the URL it gave");
+  } finally {
+    setByoaClientForTesting(null);
+  }
+
+  assert.equal(redactResourceUrl("https://seller.example.test/labels"), "https://seller.example.test/labels");
+  assert.equal(redactResourceUrl("https://seller.example.test/x?k=1&k=2&flag"), "https://seller.example.test/x?k=redacted&k=redacted&flag=redacted");
+  assert.equal(redactResourceUrl("https://u:p@seller.example.test/x#frag"), "https://seller.example.test/x");
+  assert.equal(redactResourceUrl("not a url"), "");
 });
 
 /* ---- an accept's amount, read the way x402 clients sign it ---- */

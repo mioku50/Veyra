@@ -55,12 +55,45 @@ function numeric(value: string | number | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** What every query value is replaced with in a stored resource URL. */
+export const REDACTED_QUERY_VALUE = "redacted";
+
+/**
+ * A resource URL as it may be stored: scheme, host and path as they are, and
+ * each query value replaced by REDACTED_QUERY_VALUE, keys kept in order.
+ *
+ * A URL pasted into the free verdict can carry a secret in its query, and
+ * stored evidence must not keep one. Nothing reads resource_url back: history
+ * is matched on resource_key, which still hashes the full normalized URL. A
+ * value that cannot be parsed is not stored at all.
+ */
+export function redactResourceUrl(resourceUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(resourceUrl);
+  } catch {
+    return "";
+  }
+  url.username = "";
+  url.password = "";
+  url.hash = "";
+  if (url.search) {
+    const redacted = new URLSearchParams();
+    for (const key of url.searchParams.keys()) redacted.append(key, REDACTED_QUERY_VALUE);
+    url.search = redacted.toString();
+  }
+  return url.toString();
+}
+
 /**
  * Persists one probe as durable evidence.
  *
  * Best-effort by design: a verdict that Veyra computed correctly must still be
  * returned when the evidence store is down. The write is what makes the *next*
  * verdict better, so losing it degrades future answers, never this one.
+ *
+ * The stored resource_url is redacted (see redactResourceUrl): the URL may be
+ * one a caller pasted.
  */
 export async function recordEndpointObservation(input: {
   resourceKey: string;
@@ -74,7 +107,7 @@ export async function recordEndpointObservation(input: {
   try {
     const { error } = await getByoaClient().from(OBSERVATION_TABLE).insert({
       resource_key: input.resourceKey,
-      resource_url: input.resourceUrl,
+      resource_url: redactResourceUrl(input.resourceUrl),
       method: input.method,
       network: input.network,
       candidate_id: input.candidateId ?? null,
