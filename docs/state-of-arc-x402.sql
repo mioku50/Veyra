@@ -157,6 +157,63 @@ prior_snapshot AS (
   ORDER BY s.snapshot_month DESC
   LIMIT 1
 ),
+-- Changes since the prior snapshot compare each endpoint's first check after
+-- it with its last check before it, made at most one recheck interval (72
+-- hours) earlier. Checks are deleted after 30 days, so they are complete only
+-- when the oldest kept check is at least that old; otherwise the counts start
+-- at the oldest kept check and are a lower bound.
+retained AS (
+  SELECT MIN(c.checked_at) AS retained_from
+  FROM public.arc_offer_checks c
+),
+since_prior AS (
+  SELECT
+    p.snapshot_at AS prior_at,
+    GREATEST(COALESCE(r.retained_from, w.checks_cutoff), p.snapshot_at - interval '72 hours') AS coverage_from,
+    COALESCE(r.retained_from <= p.snapshot_at - interval '72 hours', false) AS complete
+  FROM prior_snapshot p
+  CROSS JOIN retained r
+  CROSS JOIN windows w
+),
+since_prior_checks AS (
+  SELECT
+    c.resource_key,
+    c.checked_at,
+    c.live_amount,
+    c.live_payee,
+    c.drift
+  FROM public.arc_offer_checks c
+  CROSS JOIN windows w
+  CROSS JOIN since_prior s
+  WHERE c.checked_at >= LEAST(w.checks_cutoff, s.coverage_from)
+    AND c.checked_at <= w.snapshot_at
+),
+since_prior_payee_changes AS (
+  SELECT resource_key, checked_at
+  FROM (
+    SELECT
+      resource_key,
+      checked_at,
+      lower(live_payee) AS current_payee,
+      LAG(lower(live_payee)) OVER (PARTITION BY resource_key ORDER BY checked_at ASC) AS previous_payee
+    FROM since_prior_checks
+    WHERE live_payee IS NOT NULL AND live_payee <> ''
+  ) t
+  WHERE previous_payee IS NOT NULL AND current_payee <> previous_payee
+),
+since_prior_price_changes AS (
+  SELECT resource_key, checked_at
+  FROM (
+    SELECT
+      resource_key,
+      checked_at,
+      live_amount AS current_amount,
+      LAG(live_amount) OVER (PARTITION BY resource_key ORDER BY checked_at ASC) AS previous_amount
+    FROM since_prior_checks
+    WHERE live_amount IS NOT NULL AND live_amount <> '0'
+  ) t
+  WHERE previous_amount IS NOT NULL AND current_amount <> previous_amount
+),
 check_latency AS (
   SELECT
     COUNT(*)::integer AS sample_size,
@@ -230,12 +287,15 @@ SELECT jsonb_build_object(
           WHEN r.drift_any_rate IS NULL OR (p.payload -> 'drift' ->> 'anyRate') IS NULL THEN NULL
           ELSE ROUND((r.drift_any_rate - (p.payload -> 'drift' ->> 'anyRate')::numeric), 4)
         END,
-        'payeeChangeEventsSincePrior', (SELECT COUNT(*)::integer FROM payee_changes pc WHERE pc.checked_at > p.snapshot_at),
-        'priceChangeEventsSincePrior', (SELECT COUNT(*)::integer FROM price_changes prc WHERE prc.checked_at > p.snapshot_at),
-        'paytoDriftChecksSincePrior', (SELECT COUNT(*)::integer FROM checks_window cw WHERE cw.checked_at > p.snapshot_at AND 'payto_changed' = ANY(cw.drift)),
-        'priceDriftChecksSincePrior', (SELECT COUNT(*)::integer FROM checks_window cw WHERE cw.checked_at > p.snapshot_at AND 'price_changed' = ANY(cw.drift))
+        'payeeChangeEventsSincePrior', (SELECT COUNT(*)::integer FROM since_prior_payee_changes pc WHERE pc.checked_at > p.snapshot_at),
+        'priceChangeEventsSincePrior', (SELECT COUNT(*)::integer FROM since_prior_price_changes prc WHERE prc.checked_at > p.snapshot_at),
+        'paytoDriftChecksSincePrior', (SELECT COUNT(*)::integer FROM since_prior_checks spc WHERE spc.checked_at > p.snapshot_at AND 'payto_changed' = ANY(spc.drift)),
+        'priceDriftChecksSincePrior', (SELECT COUNT(*)::integer FROM since_prior_checks spc WHERE spc.checked_at > p.snapshot_at AND 'price_changed' = ANY(spc.drift)),
+        'coverageFrom', to_char(sp.coverage_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'complete', sp.complete
       )
       FROM prior_snapshot p
+      CROSS JOIN since_prior sp
     )
   ),
   'concentration', jsonb_build_object(

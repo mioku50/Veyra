@@ -165,6 +165,9 @@ test("computeArcStateReport is deterministic and matches exact counts, shares, b
     priceChangeEventsSincePrior: 1,
     paytoDriftChecksSincePrior: 1,
     priceDriftChecksSincePrior: 1,
+    // Checks are kept from the window start (Oct 25), before Nov 12: one recheck interval before the prior snapshot.
+    coverageFrom: "2026-11-12T00:00:00.000Z",
+    complete: true,
   });
 
   // Deterministic tie-breaking: a.example and b.example both have 2 listings; a.example ranks first.
@@ -463,4 +466,61 @@ test("median latency counts only checks that got an HTTP answer", () => {
   const sql = readFileSync(resolve(REPO_ROOT, ARC_STATE_SQL_PATH), "utf8");
   assert.match(sql, /WHERE latency_ms IS NOT NULL AND latency_ms >= 0 AND http_status IS NOT NULL/, "the SQL check latency skips failed fetches");
   assert.match(sql, /AND o\.http_status IS NOT NULL/, "the SQL fallback latency skips failed fetches");
+});
+
+test("changes since the prior snapshot compare with a baseline check before it, and say when they cannot", () => {
+  const key = "d".repeat(64);
+  const payeeA = "0x" + "a".repeat(40);
+  const payeeB = "0x" + "b".repeat(40);
+  const check = (checkedAt: string, payee: string, drift: string[] = []): ArcStateCheckRow => ({
+    resource_key: key, checked_at: checkedAt, http_status: 402, arc_challenge: true,
+    live_amount: "100000", live_payee: payee, listed_payee: payeeA, drift, latency_ms: 90,
+  });
+  /* Checked on Nov 23 (A), the prior snapshot on Nov 24, a change on Nov 26
+     (B), the report on Dec 24. The window starts on Nov 24, so the Nov 23
+     check is outside it: only a baseline check can show the change. */
+  const prior: ArcStatePriorSnapshot = { ...priorSnapshot, snapshot_month: "2026-11-01", snapshot_at: "2026-11-24T00:00:00.000Z" };
+  const snapshotAt = new Date("2026-12-24T00:00:00.000Z");
+  const window = [check("2026-11-26T00:00:00.000Z", payeeB, ["payto_changed"]), check("2026-11-29T00:00:00.000Z", payeeB, ["payto_changed"])];
+  const baseline = [check("2026-11-23T00:00:00.000Z", payeeA)];
+
+  // Checks kept since Nov 1: the baseline is there, the change is counted, and the counts are complete.
+  const kept = computeArcStateReport({
+    snapshotAt, listings, checks: window, priorSnapshot: prior, baselineChecks: baseline, checksRetainedFrom: "2026-11-01T00:00:00.000Z",
+  });
+  assert.equal(kept.changes.sincePriorSnapshot?.payeeChangeEventsSincePrior, 1, "the Nov 26 change against the Nov 23 check");
+  assert.equal(kept.changes.sincePriorSnapshot?.paytoDriftChecksSincePrior, 2);
+  assert.equal(kept.changes.sincePriorSnapshot?.complete, true);
+  assert.equal(kept.changes.sincePriorSnapshot?.coverageFrom, "2026-11-21T00:00:00.000Z", "72 hours before the prior snapshot");
+  // The baseline check is not a window figure.
+  assert.equal(kept.overview.checksInWindow, 2);
+  assert.equal(kept.changes.withinWindow.payeeChangeEvents, 0);
+
+  // Checks kept 30 days, as pruning keeps them: the baseline was deleted, so the counts are a lower bound and say so.
+  const pruned = computeArcStateReport({ snapshotAt, listings, checks: window, priorSnapshot: prior });
+  assert.equal(pruned.changes.sincePriorSnapshot?.complete, false);
+  assert.equal(pruned.changes.sincePriorSnapshot?.coverageFrom, "2026-11-24T00:00:00.000Z", "from the oldest check still kept");
+  assert.equal(pruned.changes.sincePriorSnapshot?.payeeChangeEventsSincePrior, 0, "the change has nothing to compare with");
+
+  // A baseline row older than the coverage start is not used, and an unknown retention is never complete.
+  const unknown = computeArcStateReport({
+    snapshotAt, listings, checks: window, priorSnapshot: prior, baselineChecks: baseline, checksRetainedFrom: null,
+  });
+  assert.equal(unknown.changes.sincePriorSnapshot?.complete, false);
+  assert.equal(unknown.changes.sincePriorSnapshot?.payeeChangeEventsSincePrior, 0);
+
+  // A recent prior snapshot is covered by the window alone.
+  const recent = computeArcStateReport({
+    snapshotAt: new Date("2026-12-05T00:00:00.000Z"), listings, priorSnapshot: prior,
+    checks: [...baseline, ...window],
+  });
+  assert.equal(recent.changes.sincePriorSnapshot?.complete, true);
+  assert.equal(recent.changes.sincePriorSnapshot?.payeeChangeEventsSincePrior, 1);
+
+  const reader = readFileSync(resolve(REPO_ROOT, "lib/discovery/arc-state.ts"), "utf8");
+  assert.match(reader, /baselineChecks/, "the live reader passes the kept checks before the window");
+  const sql = readFileSync(resolve(REPO_ROOT, ARC_STATE_SQL_PATH), "utf8");
+  assert.match(sql, /'coverageFrom'/);
+  assert.match(sql, /'complete'/);
+  assert.match(sql, /interval '72 hours'/);
 });
