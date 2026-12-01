@@ -10,6 +10,8 @@ paths = [
   '''sdk/typescript/''',
   '''docs/''',
   '''app/console/agent-api/agent-api-interactive-client.tsx''',
+  # Raw public verdict responses; their resourceKey is the SHA-256 of a public endpoint URL.
+  '''components/instrument/fixtures/example-(pass|block)\.json''',
 ]
 regexes = [
   '''0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80''',
