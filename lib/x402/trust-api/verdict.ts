@@ -331,6 +331,40 @@ async function loadArcIndexReference(resourceKey: string): Promise<ArcIndexRefer
 
 type SavedCheckRead = { data: unknown; error: unknown };
 
+const SAVED_PAYEES_LIMIT = 1_000;
+
+/**
+ * Veyra's latest saved-check payee per resource key, for many keys in one
+ * query: the rows the preflight's last-check reference reads (arc_offer_checks
+ * that saw a payee, newest first, the first row per key). Null when the read
+ * failed or timed out, so a caller can fail closed.
+ */
+export async function loadSavedCheckPayees(resourceKeys: readonly string[]): Promise<Map<string, string> | null> {
+  const keys = [...new Set(resourceKeys)];
+  const payees = new Map<string, string>();
+  if (keys.length === 0) return payees;
+  try {
+    const read: SavedCheckRead = await withTimeout(getByoaClient().from("arc_offer_checks")
+      .select("resource_key, live_payee, checked_at")
+      .in("resource_key", keys)
+      .not("live_payee", "is", null)
+      .order("checked_at", { ascending: false })
+      .limit(SAVED_PAYEES_LIMIT)
+      .then((res) => res, () => ({ data: null, error: { code: "fetch_failed" } })),
+    { data: null, error: { code: "timeout" } });
+    if (read.error || !Array.isArray(read.data)) return null;
+    const seen = new Set<string>();
+    for (const row of read.data as Array<{ resource_key?: unknown; live_payee?: unknown }>) {
+      if (typeof row.resource_key !== "string" || !keys.includes(row.resource_key) || seen.has(row.resource_key)) continue;
+      seen.add(row.resource_key);
+      if (typeof row.live_payee === "string" && isAddress(row.live_payee)) payees.set(row.resource_key, row.live_payee.toLowerCase());
+    }
+    return payees;
+  } catch {
+    return null;
+  }
+}
+
 /** The latest of Veyra's own scheduled checks of a resource that saw a payee. */
 function loadLatestSavedCheck(db: ReturnType<typeof getByoaClient>, resourceKey: string): PromiseLike<SavedCheckRead> {
   return db.from("arc_offer_checks")
