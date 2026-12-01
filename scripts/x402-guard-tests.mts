@@ -1,6 +1,13 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { x402Client, x402HTTPClient } from "@x402/core/client";
+import { decodePaymentRequiredHeader, decodePaymentSignatureHeader } from "@x402/core/http";
+import { authorizationTypes, toClientEvmSigner } from "@x402/evm";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { ExactEvmSchemeV1 } from "@x402/evm/v1";
+import { getAddress, recoverTypedDataAddress, type Hex } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
   ARC_MAINNET_NETWORK,
   ARC_MAINNET_USDC,
@@ -564,4 +571,98 @@ test("with a header and a body, every released channel holds only the verified a
   const fromBody = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl: blank.fetchImpl });
   assert.equal(fromBody.headers.get("payment-required"), null);
   assert.equal(((await fromBody.json()) as { accepts: unknown[] }).accepts.length, 1);
+});
+
+/* ---- a stock x402 client reads the rebuilt 402 (offline: no network, no RPC, no funds) ---- */
+
+/** A throwaway in-memory key. Any on-chain read would throw: none is needed to sign. */
+function offlineSigner() {
+  const account = privateKeyToAccount(generatePrivateKey());
+  const signer = toClientEvmSigner(account, {
+    readContract: async () => { throw new Error("offline test: no RPC"); },
+  });
+  return { account, signer };
+}
+
+type Eip3009Payload = {
+  authorization: { from: Hex; to: Hex; value: string; validAfter: string; validBefore: string; nonce: Hex };
+  signature: Hex;
+};
+
+test("@x402/core reads the rebuilt v2 header, its default selector picks the Arc accept, and @x402/evm signs it", async () => {
+  const { account, signer } = offlineSigner();
+  const client = registerExactEvmScheme(new x402Client(), { signer });
+  const http = new x402HTTPClient(client);
+  const accepts = [...otherNetworkAccepts(), arcAccept()];
+
+  // Without the guard, the default selector takes the first EVM accept it supports.
+  const raw = v2Response(accepts);
+  const rawRequired = http.getPaymentRequiredResponse((name) => raw.headers.get(name));
+  assert.equal(client.selectPaymentRequirements(2, rawRequired.accepts).network, "eip155:8453");
+
+  const { fetchImpl } = stub(() => v2Response(accepts), () => Response.json(passVerdict()));
+  const released = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
+  const header = released.headers.get("payment-required");
+  assert.ok(header);
+  // The official decoder, strict base64 check included.
+  assert.deepEqual(decodePaymentRequiredHeader(header).accepts, [arcAccept()]);
+  const required = http.getPaymentRequiredResponse((name) => released.headers.get(name), await released.json());
+  assert.equal(required.x402Version, 2);
+  assert.deepEqual(required.resource, v2Challenge(accepts).resource);
+  assert.deepEqual(client.selectPaymentRequirements(required.x402Version, required.accepts), arcAccept());
+
+  const payload = await http.createPaymentPayload(required);
+  assert.equal(payload.x402Version, 2);
+  assert.deepEqual(payload.accepted, arcAccept());
+  const { authorization, signature } = payload.payload as unknown as Eip3009Payload;
+  assert.equal(authorization.from, account.address);
+  assert.equal(authorization.to, getAddress(payee));
+  assert.equal(authorization.value, "100000");
+  // An EIP-3009 transfer of 0.1 USDC on Arc mainnet (chain 5042), signed by the throwaway key.
+  const signer_ = await recoverTypedDataAddress({
+    domain: { name: "USDC", version: "2", chainId: 5042, verifyingContract: getAddress(ARC_MAINNET_USDC) },
+    types: authorizationTypes,
+    primaryType: "TransferWithAuthorization",
+    message: {
+      from: getAddress(authorization.from),
+      to: getAddress(authorization.to),
+      value: BigInt(authorization.value),
+      validAfter: BigInt(authorization.validAfter),
+      validBefore: BigInt(authorization.validBefore),
+      nonce: authorization.nonce,
+    },
+    signature,
+  });
+  assert.equal(signer_, account.address);
+  // The retry header round-trips through the official codec.
+  const retry = http.encodePaymentSignatureHeader(payload);
+  assert.deepEqual(decodePaymentSignatureHeader(retry["PAYMENT-SIGNATURE"]).accepted, arcAccept());
+});
+
+test("@x402/core reads the rebuilt v1 body and selects the Arc accept; @x402/evm 2.6.0 has no v1 signer for Arc", async () => {
+  const { signer } = offlineSigner();
+  const v1Arc = {
+    scheme: "exact", network: ARC_MAINNET_NETWORK, asset: ARC_MAINNET_USDC, payTo: payee, maxAmountRequired: "100000",
+    resource, description: "Search", mimeType: "application/json", maxTimeoutSeconds: 60, extra: { name: "USDC", version: "2" },
+  };
+  const v1Base = { ...v1Arc, network: "base", asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", payTo: otherPayee };
+  const sellerBody = { x402Version: 1, error: "X-PAYMENT header is required", accepts: [v1Base, v1Arc] };
+
+  // The stock registration covers v1 named networks only, so without the guard it takes base.
+  const stock = registerExactEvmScheme(new x402Client(), { signer });
+  assert.equal(stock.selectPaymentRequirements(1, sellerBody.accepts).network, "base");
+
+  const { fetchImpl } = stub(() => Response.json(sellerBody, { status: 402 }), () => Response.json(passVerdict()));
+  const released = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
+  const required = new x402HTTPClient(stock).getPaymentRequiredResponse((name) => released.headers.get(name), await released.json());
+  assert.equal(required.x402Version, 1);
+  assert.deepEqual(required.accepts, [v1Arc]);
+  // @x402/evm 2.6.0 names no v1 network for Arc mainnet, so its stock v1 client cannot pay it at all.
+  assert.throws(() => stock.selectPaymentRequirements(1, required.accepts), /No network\/scheme registered/);
+
+  // A client that registers a v1 exact scheme under Arc's CAIP-2 id selects the Arc accept...
+  const arcV1 = new x402Client().registerV1(ARC_MAINNET_NETWORK, new ExactEvmSchemeV1(signer));
+  assert.deepEqual(arcV1.selectPaymentRequirements(1, required.accepts), v1Arc);
+  // ...but the official v1 signer has no chain id for it: no v1 payload can be built for Arc with @x402/evm.
+  await assert.rejects(arcV1.createPaymentPayload(required), /Unsupported v1 network/);
 });
