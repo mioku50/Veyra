@@ -6,10 +6,10 @@ import { index7dFromSummary, readLiveArcStateReport, type ArcStatePayload, type 
 export type { ArcStateIndex7d, ArcStatePayload } from "./arc-state.ts";
 
 /* The report, cached under one function and one key that /state and
-   /state.json both read. Within one server instance, and wherever the data
-   cache is shared (as on Vercel), they read the same entry. Instances that
-   each keep their own in-memory cache can still hold readings a few minutes
-   apart until each one revalidates.
+   /state.json both call. That does not make them one entry: the pages and the
+   route handler are built separately and each keeps its own copy, and so can
+   separate server instances. Each copy is recomputed by the same function
+   every 10 minutes, so /state and /state.json can be a few minutes apart.
 
    The 7-day index is not cached in here: a failed read used to be stored as
    index7d:null for the whole ten minutes while the home page showed figures. */

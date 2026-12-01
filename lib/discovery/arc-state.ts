@@ -980,7 +980,7 @@ export type ArcStateIndex7d = {
   truncated: boolean;
 };
 
-/** What /state and /state.json both serve: one object, from one cache entry. */
+/** What /state and /state.json both serve: the same shape from the same function, each copy recomputed every 10 minutes, so the two can be a few minutes apart. */
 export type ArcStatePayload = ArcStateReport & { index7d: ArcStateIndex7d | null };
 
 export function index7dFromSummary(summary: ArcOfferIndexSummary | null): ArcStateIndex7d | null {

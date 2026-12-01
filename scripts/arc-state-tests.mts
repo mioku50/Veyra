@@ -339,7 +339,12 @@ test("/state and /state.json build the payload through one function and one repo
   assert.match(cache, /export async function getCachedArcStateReport\(\)[^{]*\{\s*return getCachedArcStatePayload\(\);\s*\}/);
   assert.equal((cache.match(/unstable_cache\(/g) ?? []).length, 1, "one cache function and key for the report");
   assert.doesNotMatch(cache, /can never show two different readings/, "the comment claims only what one cache key gives");
+  /* The pages and the route handler keep separate copies of that entry. */
+  assert.doesNotMatch(cache, /they read the same entry/);
+  const payloadDoc = readFileSync(resolve(REPO_ROOT, "lib/discovery/arc-state.ts"), "utf8");
+  assert.doesNotMatch(payloadDoc, /one object, from one cache entry/);
   const route = readFileSync(resolve(REPO_ROOT, "app/state.json/route.ts"), "utf8");
+  assert.doesNotMatch(route, /same cached\s+(\*\s+)?object/);
   assert.match(route, /getCachedArcStatePayload\(\)/);
   assert.match(route, /readArcStateSnapshot\(month\)/);
 
