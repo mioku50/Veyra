@@ -1,6 +1,6 @@
 {
   "name": "veyra-trust-guard",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Fail-closed x402 preflight guard for fetch: asks Veyra's free verdict and releases only the Arc accept it evaluated.",
   "type": "module",
   "license": "Apache-2.0",
