@@ -618,19 +618,34 @@ async function releaseVerifiedAccept(upstream: Response, verdict: VeyraVerdictRe
     };
   }
 
+  /* Re-encoding the seller's values can fail where decoding them did not:
+     JSON.parse reads a challenge nested thousands of levels deep, and
+     JSON.stringify runs out of stack on it. That is a 402 the guard cannot
+     rebuild, so it is refused like one it cannot read, never thrown as
+     another error a caller might take for Veyra being unavailable. */
+  let releasedHeader: string | null = null;
+  let outBody = bodyText;
+  try {
+    if (headerChallenge) releasedHeader = encodeChallengeHeader(withOnly(headerChallenge, headerMatch));
+    if (bodyChallenge && ACCEPT_LISTS.some((key) => key in bodyChallenge)) {
+      // Filtered even when its list is unreadable, so no other accept survives in it.
+      outBody = JSON.stringify(withOnly(bodyChallenge, bodyMatch));
+    }
+  } catch {
+    return {
+      code: "challenge_unreadable",
+      detail: "The seller's 402 cannot be rebuilt to hold only the evaluated accept (it is nested too deeply to re-encode), so nothing is released.",
+    };
+  }
+
   const headers = new Headers(upstream.headers);
   headers.delete("content-length");
   headers.delete("content-encoding");
-  if (headerChallenge) {
-    headers.set(headerName, encodeChallengeHeader(withOnly(headerChallenge, headerMatch)));
+  if (releasedHeader !== null) {
+    headers.set(headerName, releasedHeader);
   } else {
     // A blank header carries nothing to check; it is not passed through either.
     headers.delete(headerName);
-  }
-  let outBody = bodyText;
-  if (bodyChallenge && ACCEPT_LISTS.some((key) => key in bodyChallenge)) {
-    // Filtered even when its list is unreadable, so no other accept survives in it.
-    outBody = JSON.stringify(withOnly(bodyChallenge, bodyMatch));
   }
   return new Response(outBody === "" ? null : outBody, {
     status: upstream.status,

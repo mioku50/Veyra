@@ -905,3 +905,28 @@ test("A3-G3: a pass that reports a tripped check is a block, even with allow", a
     );
   }
 });
+
+test("A3-M1: a 402 nested too deeply to rebuild is challenge_unreadable, never another error", async () => {
+  /* JSON text built by hand: JSON.parse reads this depth, JSON.stringify cannot write it. */
+  const deep = (depth: number) => "[".repeat(depth) + "1" + "]".repeat(depth);
+  const acceptText = JSON.stringify(arcAccept());
+  const v1AcceptText = JSON.stringify({ ...arcAccept(), amount: undefined, maxAmountRequired: "100000" });
+  const reply = (challenge: string, body = "{}") => () => new Response(body, {
+    status: 402, headers: { "PAYMENT-REQUIRED": Buffer.from(challenge, "utf8").toString("base64") },
+  });
+  const cases: Array<[string, () => Response]> = [
+    ["header extensions", reply(`{"x402Version":2,"accepts":[${acceptText}],"extensions":{"deep":${deep(20_000)}}}`)],
+    ["header resource", reply(`{"x402Version":2,"resource":{"url":"${resource}","deep":${deep(20_000)}},"accepts":[${acceptText}]}`)],
+    ["the matched accept's extra", reply(`{"x402Version":2,"accepts":[${acceptText.replace('"version":"2"}', `"version":"2","deep":${deep(20_000)}}`)}]}`)],
+    ["a v1 body beside the header", reply(`{"x402Version":2,"accepts":[${acceptText}]}`, `{"x402Version":1,"accepts":[${v1AcceptText}],"deep":${deep(20_000)}}`)],
+  ];
+  for (const [label, upstream] of cases) {
+    for (const onVeyraUnavailable of ["block", "allow"] as const) {
+      const { fetchImpl } = stub(upstream, () => Response.json(passVerdict()));
+      await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, onVeyraUnavailable, fetchImpl }), (error) => {
+        assert.equal(error.unavailable, false, label);
+        assert.equal(error.blocking[0]?.code, "challenge_unreadable", label);
+      });
+    }
+  }
+});
