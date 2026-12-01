@@ -852,3 +852,56 @@ test("A3-T1: an accept whose window is not the whole number of seconds Veyra eva
   assert.equal(authorization.to, getAddress(payee));
   assert.ok(BigInt(authorization.validBefore) <= BigInt(before + 60 + 5), `validBefore ${authorization.validBefore}`);
 });
+
+test("A3-G1/G2: a pass whose offer is not Arc mainnet USDC \"exact\", or whose network is another, releases nothing", async () => {
+  const BASE = "eip155:8453";
+  const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+  const OTHER_TOKEN_ON_ARC = `0x${"e1".repeat(20)}`;
+  const release = (verdict: VeyraVerdictResponse, accepts: Accept[]) => {
+    const { fetchImpl } = stub(() => v2Response(accepts), () => Response.json(verdict));
+    return guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl });
+  };
+  const notArcUsdc = (error: VeyraBlockedError) => {
+    assert.equal(error.unavailable, false);
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+    assert.match(error.blocking[0]?.detail ?? "", /not the Arc mainnet USDC "exact" offer/);
+  };
+  // The offer names Base while the verdict's network says Arc: the Base accept is not released.
+  await rejectsBlocked(release(passVerdict({ network: BASE, asset: BASE_USDC }), [arcAccept(), arcAccept({ network: BASE, asset: BASE_USDC })]), notArcUsdc);
+  // The offer names another token on Arc.
+  await rejectsBlocked(release(passVerdict({ asset: OTHER_TOKEN_ON_ARC }), [arcAccept(), arcAccept({ asset: OTHER_TOKEN_ON_ARC, extra: { name: "EURC", version: "2" } })]), notArcUsdc);
+  // The offer names another scheme.
+  await rejectsBlocked(release(passVerdict({ scheme: "upto" }), [arcAccept({ scheme: "upto" })]), notArcUsdc);
+  // The verdict's own network is another one.
+  await rejectsBlocked(release({ ...passVerdict(), network: BASE }, [arcAccept()]), (error) => {
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+    assert.match(error.blocking[0]?.detail ?? "", /network other than Arc mainnet/);
+  });
+  // The honest shape is released, and so is a verdict that names no network.
+  for (const verdict of [passVerdict(), { ...passVerdict(), network: undefined }, { ...passVerdict(), network: null }]) {
+    const res = await release(verdict, [arcAccept(), arcAccept({ network: BASE, asset: BASE_USDC })]);
+    assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [arcAccept()]);
+  }
+});
+
+test("A3-G3: a pass that reports a tripped check is a block, even with allow", async () => {
+  const cases: Array<[string, Record<string, unknown>, string]> = [
+    ["blocking", { blocking: [{ code: "payto_differs_from_catalog", detail: "Live payee differs from catalogued payee." }] }, "payto_differs_from_catalog"],
+    ["checks", { checks: [{ code: "payto_differs_from_catalog", status: "tripped", detail: "Live payee differs." }] }, "payto_differs_from_catalog"],
+    ["summary", { summary: { total: 9, tripped: 1, clear: 8, notReported: 0 } }, "blocked"],
+    ["blocking entries that are not signals", { blocking: [1] }, "blocked"],
+  ];
+  for (const [label, override, code] of cases) {
+    const verdict = passVerdict();
+    verdict.preflight = { ...verdict.preflight!, ...override } as VeyraVerdictResponse["preflight"];
+    const { fetchImpl } = stub(() => v2Response([arcAccept()]), () => Response.json(verdict));
+    await rejectsBlocked(
+      guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, onVeyraUnavailable: "allow", fetchImpl }),
+      (error) => {
+        assert.equal(error.unavailable, false, label);
+        assert.equal(error.blocking[0]?.code, code, label);
+        assert.match(error.message, /says pass but reports a tripped check/, label);
+      },
+    );
+  }
+});

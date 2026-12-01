@@ -212,6 +212,30 @@ function checksOf(preflight: VerdictPreflight | null | undefined): PreflightChec
   return Array.isArray(preflight?.checks) ? preflight.checks.filter(isObject) as PreflightCheck[] : [];
 }
 
+/**
+ * What a preflight whose result says pass still reports as tripped: entries in
+ * `blocking`, checks whose status is tripped, or a summary that counts one.
+ * Any of them makes the answer a block. Veyra never sends such an answer; a
+ * stale, buggy or self-hosted verdictUrl could.
+ */
+function trippedOnPass(preflight: VerdictPreflight): PreflightSignal[] {
+  if (Array.isArray(preflight.blocking) && preflight.blocking.length > 0) {
+    const listed = signals(preflight.blocking);
+    return listed.length > 0 ? listed : [{ code: "blocked", detail: "Veyra's answer says pass but its blocking list is not empty." }];
+  }
+  const fromChecks = checksOf(preflight)
+    .filter((check) => check.status === "tripped")
+    .map((check): PreflightSignal => ({
+      code: typeof check.code === "string" ? check.code : "blocked",
+      detail: typeof check.detail === "string" ? check.detail : "Veyra's answer says pass but marks this check tripped.",
+    }));
+  if (fromChecks.length > 0) return fromChecks;
+  const counted = isObject(preflight.summary) ? preflight.summary.tripped : undefined;
+  return typeof counted === "number" && counted > 0
+    ? [{ code: "blocked", detail: "Veyra's answer says pass but its summary counts a tripped check." }]
+    : [];
+}
+
 function isVerdictPreflight(value: unknown): value is VerdictPreflight {
   return isObject(value) && (value.result === "pass" || value.result === "block")
     && Array.isArray(value.blocking);
@@ -393,11 +417,13 @@ function signableWindow(value: unknown): value is number {
 
 /**
  * The offer to release, or why none can be. On a current server it is
- * preflight.offer, and that must agree with the verdict's own payTo and
- * priceUsdc, which describe the same accept, and stay within the budget. A
- * verdict that names two payees or two prices, or an offer above the budget,
- * releases nothing: the guard does not rely on one honest server to keep the
- * caller's budget.
+ * preflight.offer, and that must be an Arc mainnet USDC "exact" offer, the
+ * only kind the free verdict evaluates, on the network the verdict names. It
+ * must agree with the verdict's own payTo and priceUsdc, which describe the
+ * same accept, and stay within the budget. A verdict that names another
+ * network, asset or scheme, two payees or two prices, or an offer above the
+ * budget, releases nothing: the guard does not rely on one honest server to
+ * keep the caller's budget.
  */
 function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): ExpectedOffer | GuardFailure {
   const budget = Number.isFinite(budgetUsdc) && budgetUsdc > 0 ? budgetUsdc : 0;
@@ -406,8 +432,22 @@ function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): Expec
   const offer = verdict.preflight?.offer;
   const payTo = lower(verdict.payTo);
   const price = typeof verdict.priceUsdc === "number" && Number.isFinite(verdict.priceUsdc) ? verdict.priceUsdc : null;
+  if (verdict.network !== undefined && verdict.network !== null && lower(verdict.network) !== ARC_MAINNET_NETWORK) {
+    return {
+      code: "challenge_mismatch",
+      detail: `Veyra's verdict names a network other than Arc mainnet (${ARC_MAINNET_NETWORK}), the only one the free verdict evaluates.`,
+      meta: { network: lower(verdict.network) || null },
+    };
+  }
   let expected: ExpectedOffer;
   if (isObject(offer)) {
+    if (lower(offer.scheme) !== "exact" || lower(offer.network) !== ARC_MAINNET_NETWORK || lower(offer.asset) !== ARC_MAINNET_USDC) {
+      return {
+        code: "challenge_mismatch",
+        detail: `Veyra's verdict names an offer that is not the Arc mainnet USDC "exact" offer (${ARC_MAINNET_NETWORK}, ${ARC_MAINNET_USDC}) the free verdict evaluates.`,
+        meta: { scheme: lower(offer.scheme) || null, network: lower(offer.network) || null, asset: lower(offer.asset) || null },
+      };
+    }
     const amount = typeof offer.amountAtomic === "string" ? offer.amountAtomic.trim() : "";
     if (!lower(offer.payTo) || !amount) return noOffer;
     const window = offer.maxTimeoutSeconds;
@@ -747,14 +787,18 @@ export async function guardedFetch(
   }
 
   const preflight = verdict.preflight!;
-  if (preflight.result === "block") {
+  const tripped = preflight.result === "block" ? [] : trippedOnPass(preflight);
+  if (preflight.result === "block" || tripped.length > 0) {
     const blocking = signals(preflight.blocking);
-    const details = blocking.map((item) => item.code).join(", ") || "blocked";
+    const reported = blocking.length > 0 ? blocking : tripped;
+    const details = reported.map((item) => item.code).join(", ") || "blocked";
     throw new VeyraBlockedError({
-      message: `Veyra preflight blocked payment to ${resource}: ${details}.`,
+      message: preflight.result === "block"
+        ? `Veyra preflight blocked payment to ${resource}: ${details}.`
+        : `Veyra's answer for ${resource} says pass but reports a tripped check (${details}); payment is blocked.`,
       resource,
       method,
-      blocking: blocking.length > 0 ? blocking : [{ code: "blocked", detail: "Veyra returned block without a reason." }],
+      blocking: reported.length > 0 ? reported : [{ code: "blocked", detail: "Veyra returned block without a reason." }],
       notes: signals(preflight.notes),
       checks: checksOf(preflight),
       verdict,
