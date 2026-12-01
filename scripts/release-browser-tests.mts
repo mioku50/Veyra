@@ -81,8 +81,11 @@ const fixture = createHttpServer((request, response) => {
   let data: unknown[] = includesReceiptRow ? [receiptRow] : [];
   const requestedKey = url.searchParams.get("resource_key");
   const trailingSlash = requestedKey === "eq." + trailingSlashKey;
+  // The index list's method filter, as PostgREST applies it: the fixture listing is a POST.
+  const requestedMethod = url.searchParams.get("method");
   if (url.pathname === "/rest/v1/arc_offer_index"
-    && (!requestedKey || requestedKey === "eq." + resourceKey || trailingSlash)) {
+    && (!requestedKey || requestedKey === "eq." + resourceKey || trailingSlash)
+    && (!requestedMethod || requestedMethod === "eq.POST")) {
     data = [{
       resource_key: trailingSlash ? trailingSlashKey : resourceKey,
       resource: trailingSlash ? resource + "/" : resource,
@@ -138,6 +141,49 @@ async function execute(name: string, ...args: string[]) {
   if (status !== 0) throw new Error(`${name} exited with ${status}`);
 }
 
+/* A listing whose URL ends in a slash is checked as listed: the verdict
+   requests the URL as given and files the answer under the normalized URL,
+   and the readout names both. */
+async function checkTrailingSlashLiveVerdict() {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    const verdictUrl = baseUrl + "/api/x402/v1/verdict";
+    const requests: BrowserRequest[] = [];
+    const extraRequests: string[] = [];
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      if (request.url() === verdictUrl) {
+        requests.push(request);
+        return route.fulfill({
+          status: 200,
+          json: {
+            resource, probedUrl: resource + "/", method: "POST", payTo: payee, network: "eip155:5042", priceUsdc: 0.012,
+            issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 300_000).toISOString(), signed: false,
+            preflight: { result: "pass", blocking: [], notes: [] },
+          },
+        });
+      }
+      if (new URL(request.url()).origin !== baseUrl || request.method() !== "GET") {
+        extraRequests.push(request.method() + " " + request.url());
+        return route.abort();
+      }
+      return route.continue();
+    });
+    await page.goto(baseUrl + "/check/" + trailingSlashKey, { waitUntil: "networkidle" });
+    await page.getByRole("heading", { name: "Live preflight" }).waitFor();
+    await page.getByRole("button", { name: "Run preflight →", exact: true }).click();
+    await page.getByRole("heading", { name: "No concrete reason not to pay.", exact: true }).waitFor();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].postDataJSON(), { resource: resource + "/", method: "POST", budgetUsdc: 0.012 },
+      "the live check sends the listing's URL as listed, trailing slash kept");
+    await page.getByText("probed as given; filed under " + resource, { exact: false }).first().waitFor();
+    assert.deepEqual(extraRequests, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 async function checkLiveVerdict() {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -180,9 +226,9 @@ async function checkLiveVerdict() {
     });
 
     await page.goto(baseUrl + "/check/" + resourceKey, { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "Free live verdict" }).waitFor();
-    const budget = page.getByLabel("Budget (USDC)", { exact: true });
-    const check = page.getByRole("button", { name: "Check live offer", exact: true });
+    await page.getByRole("heading", { name: "Live preflight" }).waitFor();
+    const budget = page.getByLabel("Budget, USDC");
+    const check = page.getByRole("button", { name: "Run preflight →", exact: true });
     assert.equal(await budget.inputValue(), "0.012");
     assert.equal(requests.length, 0);
 
@@ -192,16 +238,19 @@ async function checkLiveVerdict() {
     await page.getByRole("alert").filter({ hasText: "Enter a budget greater than 0 and at most 5 USDC." }).waitFor();
     assert.equal(requests.length, 0);
 
+    // PASS: the readout keys off preflight.result; the policy label and the prose are never shown.
     await budget.fill("0.03");
     await check.click();
-    await page.getByRole("heading", { name: "Requires an evaluator" }).waitFor();
-    for (const text of ["no reputation data", "Post-call verification required.", livePayee, "0.021 USDC", "Unsigned verdict. No payment sent."]) {
-      await page.getByText(text, { exact: true }).waitFor();
-    }
+    await page.getByRole("heading", { name: "No concrete reason not to pay.", exact: true }).waitFor();
+    await page.getByText(livePayee, { exact: false }).first().waitFor();
+    assert.equal(await page.getByText("An evaluator is required.").count(), 0, "the prose summary is never rendered");
+    assert.equal(await page.getByText("REQUIRE_EVALUATOR").count(), 0, "the policy label is never rendered");
     await page.getByRole("heading", { name: "Circle CLI recipient allowlist" }).waitFor();
-    await page.getByRole("button", { name: "Copy command", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Copy Circle CLI recipient allowlist command", exact: true }).waitFor();
     await page.getByText(`--targets "[${livePayee}]"`, { exact: false }).waitFor();
+    await page.getByText("not a guarantee of who your x402 client pays", { exact: false }).waitFor();
 
+    // BLOCK: over budget, with the tripped code; no allowlist offered.
     const overBudgetExplanation = "The live quote exceeds the 0.03 USDC budget.";
     reply = {
       status: 200,
@@ -212,22 +261,23 @@ async function checkLiveVerdict() {
         explanation: overBudgetExplanation,
         preflight: {
           result: "block",
-          blocking: [{ code: "over_budget", detail: overBudgetExplanation }],
+          blocking: [{ code: "over_budget", detail: "Quoted price 0.031000 USDC exceeds caller budget 0.030000 USDC.", meta: { priceUsdc: 0.031, budgetUsdc: 0.03 } }],
           notes: [],
         },
       },
     };
     await check.click();
-    await page.getByRole("heading", { name: "Over budget", exact: true }).waitFor();
-    await page.getByText("Evidence verdict", { exact: true }).waitFor();
-    await page.getByText("Requires an evaluator", { exact: true }).waitFor();
-    await page.getByText(overBudgetExplanation, { exact: false }).first().waitFor();
+    await page.getByRole("heading", { name: "Do not pay.", exact: true }).waitFor();
+    await page.getByText("over_budget", { exact: true }).first().waitFor();
+    assert.equal(await page.getByText(overBudgetExplanation).count(), 0, "the prose summary is never rendered");
     assert.equal(await page.getByRole("heading", { name: "Circle CLI recipient allowlist" }).count(), 0);
 
+    // No preflight (429): no answer, never a verdict.
     reply = { status: 429, json: { error: { code: "rate_limited", message: rateLimit } } };
     await check.click();
-    await page.getByRole("alert").filter({ hasText: rateLimit }).waitFor();
-    assert.equal(await page.getByRole("heading", { name: "Over budget" }).count(), 0);
+    await page.getByRole("heading", { name: "No answer.", exact: true }).waitFor();
+    await page.getByText(rateLimit, { exact: false }).first().waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Do not pay." }).count(), 0);
     assert.equal(requests.length, 3);
     for (const request of requests) {
       assert.equal(request.method(), "POST");
@@ -275,6 +325,11 @@ try {
   await execute("scripts/branding-tests.mts");
   await execute("scripts/verify-public-ui-cleanliness.mts");
   await execute("scripts/navigation-compatibility-tests.mts", "--check-receipts");
+  // The Instrument pages in a browser: focus rings (paper and faceplate),
+  // 44px targets, heading outline, the phone layout of the check form, the
+  // empty URL field and the /check method select. GET only; the verdict is
+  // answered by page.route inside the script.
+  await execute("scripts/instrument-browser-tests.mts");
   for (const [path, contentType] of [["/robots.txt", "text/plain"], ["/sitemap.xml", "application/xml"], ["/llms.txt", "text/plain"]]) {
     const response = await fetch(baseUrl + path);
     assert.equal(response.status, 200, path);
@@ -320,7 +375,20 @@ try {
   assert.match(stateOgRes.headers.get("content-type") ?? "", /^image\/png/);
   const index = await fetch(baseUrl + "/check?q=paid.example");
   assert.equal(index.status, 200);
-  assert((await index.text()).includes("/check/" + resourceKey));
+  const indexHtml = await index.text();
+  assert(indexHtml.includes("/check/" + resourceKey));
+  // The Last result column reads the listing's latest check.
+  assert(indexHtml.includes("differs: price changed"), "the index shows the latest check's result");
+  // The method filter is applied by the index query, not only kept in the URL.
+  const postOnly = await fetch(baseUrl + "/check?method=POST");
+  assert.equal(postOnly.status, 200);
+  const postOnlyHtml = await postOnly.text();
+  assert(postOnlyHtml.includes("/check/" + resourceKey) && postOnlyHtml.includes("POST only"), "?method=POST lists the POST listing");
+  const getOnly = await fetch(baseUrl + "/check?method=GET");
+  assert.equal(getOnly.status, 200);
+  const getOnlyHtml = await getOnly.text();
+  assert(!getOnlyHtml.includes("/check/" + resourceKey), "?method=GET leaves the POST listing out");
+  assert(getOnlyHtml.includes("No indexed GET endpoints matched your search."));
   const offer = await fetch(baseUrl + "/check/" + resourceKey);
   assert.equal(offer.status, 200);
   const detail = await offer.text();
@@ -333,6 +401,9 @@ try {
   const trailingSlashDetail = await trailingSlashOffer.text();
   assert(trailingSlashDetail.includes(resource + "/"));
   assert(!trailingSlashDetail.includes("Free live verdict"));
+  // The verdict now requests the URL as given, so a trailing-slash listing is offered the live check too.
+  assert(trailingSlashDetail.includes("Live preflight"), "a trailing-slash listing offers the live check");
+  await checkTrailingSlashLiveVerdict();
   for (const key of ["incorrect-key", "f".repeat(64)]) {
     const unknown = await fetch(baseUrl + "/check/" + key);
     assert.equal(unknown.status, 404);

@@ -3,7 +3,6 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import { useSyncExternalStore } from "react";
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
 import { NOVA_STORAGE_KEYS } from "@/lib/nova/storage";
 
 function subscribeToStorage(callback: () => void) {
@@ -35,20 +34,10 @@ export function NovaReturnBanner() {
   if (!hasAgent) return null;
 
   return (
-    <div
-      role="region"
-      aria-label="Personal agent"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-primary/10 px-4 py-3 text-sm"
-    >
-      <p className="text-foreground">
-        Your personal agent (Nova) is saved in this browser.
-      </p>
-      <Link
-        href="/nova"
-        className="inline-flex items-center gap-1.5 font-semibold text-primary underline-offset-4 hover:underline"
-      >
-        Continue to your agent
-        <ArrowRight className="size-4" />
+    <div role="region" aria-label="Personal agent" className="ins-nova-return">
+      <p>Your personal agent (Nova) is saved in this browser.</p>
+      <Link href="/nova" className="ins-link ins-tap">
+        Continue to your agent →
       </Link>
     </div>
   );

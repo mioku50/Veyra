@@ -1,0 +1,2701 @@
+/**
+ * Copyright 2026 Veyra
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The Instrument surface: ink on paper, one signal for pass and one for block.
+ *
+ * Everything here is scoped to [data-surface="instrument"], the wrapper that
+ * app/(instrument)/layout.tsx puts around the public check, index, state and
+ * developer pages. Nothing in this file reaches /nova, /agent, /memory or
+ * /console: those keep the violet tokens in globals.css, run-theme.css and
+ * surface.css until phase 2 re-points them.
+ *
+ * The shadcn HSL triplets (--background, --primary, ...) are redefined inside
+ * the wrapper, so components/ui renders correctly on both surfaces without a
+ * second component set.
+ *
+ * Dark is a full token swap, never a filter: under prefers-color-scheme: dark
+ * unless a data-theme="light" says otherwise, and under data-theme="dark" on
+ * either the document or the wrapper. The faceplate (status strip and footer)
+ * inverts with it.
+ */
+
+[data-surface="instrument"] {
+  /* ── Instrument tokens (light, the default) ── */
+  --paper: #f5f5f1;
+  --panel: #ffffff;
+  --sunk: #edede7;
+  --ink: #0e0f0c;
+  --ink-2: #3a3b36;
+  --ink-3: #5e5f58;
+  --field: #86877f;
+  --rule: #d3d3cb;
+  --rule-2: #b9b9b0;
+  --pass: #0a6b3a;
+  --pass-wash: #e6f1e9;
+  --block: #b0241b;
+  --block-wash: #fae9e6;
+  --face: #0e0f0c;
+  --face-ink: #f5f5f1;
+  --face-ink-2: #b4b5ad;
+
+  /* The same colours as HSL triplets, for the shadcn aliases below. */
+  --h-paper: 60 16.7% 95.3%;
+  --h-panel: 0 0% 100%;
+  --h-sunk: 60 14.3% 91.8%;
+  --h-ink: 80 11.1% 5.3%;
+  --h-ink-2: 72 4.4% 22.2%;
+  --h-ink-3: 69 3.8% 35.9%;
+  --h-field: 67 3.2% 51.4%;
+  --h-rule: 60 8.3% 81.2%;
+  --h-pass: 150 82.9% 22.9%;
+  --h-block: 4 73.4% 39.8%;
+
+  /* ── shadcn aliases: components/ui reads these ── */
+  --background: var(--h-paper);
+  --foreground: var(--h-ink);
+  --card: var(--h-panel);
+  --card-foreground: var(--h-ink);
+  --popover: var(--h-panel);
+  --popover-foreground: var(--h-ink);
+  --primary: var(--h-ink);
+  --primary-foreground: var(--h-paper);
+  --secondary: var(--h-sunk);
+  --secondary-foreground: var(--h-ink);
+  --muted: var(--h-sunk);
+  --muted-foreground: var(--h-ink-3);
+  --accent: var(--h-sunk);
+  --accent-foreground: var(--h-ink);
+  --destructive: var(--h-block);
+  --destructive-foreground: var(--h-panel);
+  --border: var(--h-rule);
+  --input: var(--h-field);
+  --ring: var(--h-ink);
+  /* Links are ink and underlined: colour is reserved for pass and block. */
+  --link: var(--h-ink);
+  --state-good: var(--h-pass);
+  --state-warn: var(--h-ink-2);
+  --state-idle: var(--h-ink-3);
+  --chart-1: var(--h-ink);
+  --chart-2: var(--h-ink-3);
+  --chart-3: var(--h-ink-2);
+  --chart-4: var(--h-field);
+  --chart-5: var(--h-rule);
+  --radius: 2px;
+  --color-text-code: var(--ink);
+
+  /* ── Type: IBM Plex, loaded by app/(instrument)/fonts.ts ── */
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* ── Layout ── */
+  --ins-max: 1240px;
+  --ins-gutter: 16px;
+
+  color-scheme: light;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+  /* Every figure on this surface lines up in columns. */
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+@media (min-width: 760px) {
+  [data-surface="instrument"] {
+    --ins-gutter: 32px;
+  }
+}
+
+/* ── Dark: a full swap of the same tokens ── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) [data-surface="instrument"]:not([data-theme="light"]) {
+    --paper: #0d0e0c;
+    --panel: #141512;
+    --sunk: #1b1c18;
+    --ink: #edede7;
+    --ink-2: #c2c3bb;
+    --ink-3: #9a9b93;
+    --field: #76776f;
+    --rule: #2d2e29;
+    --rule-2: #44453f;
+    --pass: #5ccb8d;
+    --pass-wash: #12261a;
+    --block: #ff8a7e;
+    --block-wash: #2c1512;
+    --face: #edede7;
+    --face-ink: #0d0e0c;
+    --face-ink-2: #45463f;
+    --h-paper: 90 7.7% 5.1%;
+    --h-panel: 80 7.7% 7.6%;
+    --h-sunk: 75 7.7% 10.2%;
+    --h-ink: 60 14.3% 91.8%;
+    --h-ink-2: 67 6.3% 74.9%;
+    --h-ink-3: 67 3.8% 59.2%;
+    --h-field: 67 3.5% 45.1%;
+    --h-rule: 72 5.7% 17.1%;
+    --h-pass: 146 51.6% 57.8%;
+    --h-block: 6 100% 74.7%;
+    --destructive-foreground: var(--h-paper);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] [data-surface="instrument"]:not([data-theme="light"]),
+[data-surface="instrument"][data-theme="dark"] {
+  --paper: #0d0e0c;
+  --panel: #141512;
+  --sunk: #1b1c18;
+  --ink: #edede7;
+  --ink-2: #c2c3bb;
+  --ink-3: #9a9b93;
+  --field: #76776f;
+  --rule: #2d2e29;
+  --rule-2: #44453f;
+  --pass: #5ccb8d;
+  --pass-wash: #12261a;
+  --block: #ff8a7e;
+  --block-wash: #2c1512;
+  --face: #edede7;
+  --face-ink: #0d0e0c;
+  --face-ink-2: #45463f;
+  --h-paper: 90 7.7% 5.1%;
+  --h-panel: 80 7.7% 7.6%;
+  --h-sunk: 75 7.7% 10.2%;
+  --h-ink: 60 14.3% 91.8%;
+  --h-ink-2: 67 6.3% 74.9%;
+  --h-ink-3: 67 3.8% 59.2%;
+  --h-field: 67 3.5% 45.1%;
+  --h-rule: 72 5.7% 17.1%;
+  --h-pass: 146 51.6% 57.8%;
+  --h-block: 6 100% 74.7%;
+  --destructive-foreground: var(--h-paper);
+  color-scheme: dark;
+}
+
+/* ── The ground behind the surface ──
+ * surface.css paints the violet sky and the starfield on an unlayered `body`
+ * rule. These rules are unlayered too and more specific, so on an instrument
+ * page the sky is replaced by plain paper (and over-scroll shows paper, not
+ * violet). The values are literal because the tokens live on the wrapper, one
+ * level below body. */
+body:has([data-surface="instrument"]) {
+  background: #f5f5f1;
+  background-image: none;
+  color: #0e0f0c;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) body:has([data-surface="instrument"]:not([data-theme="light"])) {
+    background: #0d0e0c;
+    background-image: none;
+    color: #edede7;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] body:has([data-surface="instrument"]:not([data-theme="light"])),
+body:has([data-surface="instrument"][data-theme="dark"]) {
+  background: #0d0e0c;
+  background-image: none;
+  color: #edede7;
+  color-scheme: dark;
+}
+
+/* ── Tailwind colour names for the instrument tokens ──
+ * Usable only inside the surface, where the variables exist:
+ * bg-paper, text-ink-3, border-rule, text-pass, bg-block-wash, ... */
+@theme inline {
+  --color-paper: var(--paper);
+  --color-panel: var(--panel);
+  --color-sunk: var(--sunk);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-field: var(--field);
+  --color-rule: var(--rule);
+  --color-rule-2: var(--rule-2);
+  --color-pass: var(--pass);
+  --color-pass-wash: var(--pass-wash);
+  --color-block: var(--block);
+  --color-block-wash: var(--block-wash);
+  --color-face: var(--face);
+  --color-face-ink: var(--face-ink);
+  --color-face-ink-2: var(--face-ink-2);
+}
+
+@layer base {
+  [data-surface="instrument"] code,
+  [data-surface="instrument"] pre,
+  [data-surface="instrument"] kbd,
+  [data-surface="instrument"] samp {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-surface="instrument"] ::selection {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  /* One focus ring everywhere on the surface: 2px of ink, offset. */
+  [data-surface="instrument"] :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  /* The faceplate (status strip, footer, readout head) is painted with
+     --face, which is the ink colour in both themes, so an ink ring would
+     vanish there. On the faceplate the ring takes the faceplate's own text
+     colour: paper on the dark plate, ink on the light one. */
+  [data-surface="instrument"] :is(.ins-strip, .ins-footer, .ins-ro-head) :focus-visible {
+    outline-color: var(--face-ink);
+  }
+}
+
+@layer utilities {
+  /* ── Bridges for components still drawn for the violet surface ──
+   * Cards and inputs from components/ui use .panel-glow and .field. On this
+   * surface they become a 1px ink panel with no glow and a field with a 3:1
+   * bottom boundary, so the pages stay legible until each one is rebuilt. */
+  :where([data-surface="instrument"]) .panel-glow {
+    border: 1px solid var(--ink);
+    background: var(--panel);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  :where([data-surface="instrument"]) .field {
+    border: 1px solid var(--rule);
+    border-bottom-color: var(--field);
+    background: var(--panel);
+  }
+
+  :where([data-surface="instrument"]) .field:hover {
+    border-color: var(--rule-2);
+    border-bottom-color: var(--ink);
+  }
+
+  :where([data-surface="instrument"]) .field:focus,
+  :where([data-surface="instrument"]) .field:focus-visible {
+    border-color: var(--ink);
+  }
+
+  :where([data-surface="instrument"]) :is(.glass, .glass-solid, .glass-card) {
+    background: var(--panel);
+    border: 1px solid var(--ink);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* Hard-coded violet-surface fills and white hairlines in components that
+     have not been rebuilt yet (components/home, components/check). They would
+     draw dark slabs and invisible borders on paper. Remove each line once no
+     instrument page uses the class. */
+  :where([data-surface="instrument"]) :is([class*="bg-[#0b0f19]"], [class*="bg-[#07090e]"]) {
+    background-color: var(--panel);
+  }
+
+  :where([data-surface="instrument"]) :is(.bg-black\/40, .bg-white\/5, .bg-white\/10) {
+    background-color: var(--sunk);
+  }
+
+  :where([data-surface="instrument"]) :is(.border-white\/5, .border-white\/10, .border-white\/15) {
+    border-color: var(--rule);
+  }
+
+  :where([data-surface="instrument"]) .text-sky-300 {
+    color: var(--ink-3);
+  }
+
+  /* ── Instrument primitives ── */
+  .ins-wrap {
+    width: 100%;
+    max-width: var(--ins-max);
+    margin-inline: auto;
+    padding-inline: var(--ins-gutter);
+  }
+
+  .ins-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 11px mono uppercase, the label of every measured field. */
+  .ins-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  .ins-tap {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .ins-link {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
+  .ins-link:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  .ins-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 16px;
+    border: 1px solid var(--ink);
+    border-radius: 2px;
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .ins-btn-ghost {
+    background: transparent;
+    color: var(--ink);
+  }
+
+  .ins-anywhere {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* ── Shell: skip link, status strip, header, footer faceplate ── */
+/* "Skip to content": no box until it has focus, then a 44px row on paper
+   above the strip, so its ring sits on paper like every other ring. */
+.ins-skip {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ins-skip:focus {
+  position: static;
+  display: flex;
+  align-items: center;
+  width: auto;
+  height: auto;
+  min-height: 44px;
+  padding: 0 var(--ins-gutter);
+  overflow: visible;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+/* At the top edge of the page: the ring is drawn inside the row, not cut off. */
+.ins-skip:focus-visible {
+  outline-offset: -4px;
+}
+.ins-strip {
+  background: var(--face);
+  color: var(--face-ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ins-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-height: 30px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ins-strip-row span {
+  color: var(--face-ink-2);
+}
+
+.ins-strip-row b {
+  font-weight: 600;
+  color: var(--face-ink);
+}
+
+.ins-live {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  background: var(--face-ink);
+}
+
+@media (max-width: 759px) {
+  .ins-strip-wide {
+    display: none;
+  }
+}
+
+/* Below 360px "Index live" and the time do not fit on one line: they wrap
+   instead of being cut off. */
+@media (max-width: 359px) {
+  .ins-strip-row {
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    padding-block: 7px;
+    white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ins-live {
+    animation: ins-blink 2.4s steps(1) infinite;
+  }
+}
+
+@keyframes ins-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.ins-header {
+  position: relative;
+  border-bottom: 1px solid var(--ink);
+  background: var(--paper);
+}
+
+.ins-header-row {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  min-height: 60px;
+}
+
+.ins-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.ins-brand b {
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.16em;
+}
+
+.ins-brand small {
+  padding-left: 10px;
+  border-left: 1px solid var(--rule-2);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.05em;
+}
+
+.ins-links {
+  display: flex;
+  gap: 14px;
+  margin-left: auto;
+  font-size: 14px;
+}
+
+/* 44 x 44 at least: a short label ("Nova") is centred in a 44px cell. The
+   4px padding plus the 14px gap keep the 22px rhythm between labels. */
+.ins-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 4px;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.ins-links a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ins-links a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+.ins-menu {
+  display: none;
+  margin-left: auto;
+}
+
+.ins-menu > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  list-style: none;
+  cursor: pointer;
+}
+
+.ins-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ins-menu-drop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  padding: 4px var(--ins-gutter) 12px;
+  border-bottom: 1px solid var(--ink);
+  background: var(--panel);
+}
+
+.ins-menu-drop a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.ins-menu-drop a[aria-current="page"] {
+  font-weight: 700;
+}
+
+@media (max-width: 999px) {
+  .ins-brand small,
+  .ins-header-cta {
+    display: none;
+  }
+}
+
+@media (max-width: 759px) {
+  .ins-links {
+    display: none;
+  }
+
+  .ins-menu {
+    display: block;
+  }
+}
+
+.ins-main {
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+.ins-footer {
+  margin-top: 72px;
+  padding: 36px 0 calc(32px + env(safe-area-inset-bottom));
+  background: var(--face);
+  color: var(--face-ink);
+}
+
+.ins-footer-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 28px;
+}
+
+.ins-footer .ins-label {
+  color: var(--face-ink-2);
+}
+
+.ins-footer p {
+  margin: 8px 0 0;
+  color: var(--face-ink-2);
+  font-size: 14px;
+}
+
+.ins-footer a {
+  color: var(--face-ink);
+}
+
+.ins-footer-id {
+  margin-top: 8px;
+  color: var(--face-ink);
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.ins-footer ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.ins-footer li a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+@media (max-width: 759px) {
+  .ins-footer-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
+/* ── Home hero: copy on the left, the check and the integrations on the right ── */
+.ins-home {
+  padding-bottom: 8px;
+}
+
+.ins-home > * + * {
+  margin-top: 56px;
+}
+
+/* The source order is the phone order (headline, form, details,
+   integrations). On a wide screen the areas put the headline and its details
+   on the left, the form and the integrations on the right. */
+.ins-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  grid-template-areas:
+    "head form"
+    "aside int";
+  gap: 20px 56px;
+  align-items: start;
+  padding-top: 56px;
+}
+
+.ins-hero-head {
+  grid-area: head;
+  min-width: 0;
+}
+
+.ins-hero h1 {
+  margin: 14px 0 18px;
+  font-family: var(--font-sans);
+  font-size: clamp(34px, 4.3vw, 54px);
+  font-weight: 600;
+  line-height: 1.04;
+  letter-spacing: -0.025em;
+}
+
+.ins-lede {
+  margin: 0;
+  max-width: 520px;
+  color: var(--ink-2);
+  font-size: 17px;
+}
+
+.ins-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 28px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--ink);
+  list-style: none;
+  counter-reset: ins-step;
+}
+
+.ins-steps li {
+  padding: 12px 14px 0 0;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  counter-increment: ins-step;
+}
+
+.ins-steps li::before {
+  content: "0" counter(ins-step);
+  display: block;
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ins-steps li b {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+@media (max-width: 999px) {
+  .ins-hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "head"
+      "form"
+      "aside"
+      "int";
+    gap: 32px;
+    padding-top: 36px;
+  }
+}
+
+/* The short lede and the aside copy of the full one exist for phones only. */
+.ins-lede-short,
+.ins-lede-aside {
+  display: none;
+}
+
+@media (max-width: 759px) {
+  /* Tighter on a phone, with the short lede, so Run sits above the fold. */
+  .ins-hero {
+    gap: 24px;
+    padding-top: 20px;
+  }
+
+  .ins-hero h1 {
+    margin: 10px 0 12px;
+  }
+
+  .ins-lede-full {
+    display: none;
+  }
+
+  .ins-lede-short {
+    display: inline;
+  }
+
+  .ins-lede-aside {
+    display: block;
+    margin: 0 0 18px;
+    font-size: 15px;
+  }
+
+  .ins-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ins-steps li {
+    padding-bottom: 12px;
+  }
+}
+
+.ins-sec:empty {
+  display: none;
+}
+
+/* ── Panels and the check form ── */
+.ins-panel {
+  min-width: 0;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  background: var(--panel);
+}
+
+.ins-pbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--ink);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ins-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px 150px;
+}
+
+/* Each field is a <label> cell about 70px tall: the whole cell is the target,
+   and its bottom boundary is the 3:1 field colour. */
+.ins-f {
+  position: relative;
+  display: block;
+  min-width: 0;
+  min-height: 70px;
+  padding: 12px 14px 10px;
+  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--field);
+  cursor: text;
+}
+
+.ins-f-url {
+  grid-column: 1 / -1;
+  border-right: 0;
+}
+
+.ins-f-static {
+  border-right: 0;
+  border-bottom-color: var(--rule);
+  cursor: default;
+}
+
+.ins-f input,
+.ins-f select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  margin-top: 4px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  appearance: none;
+}
+
+/* A placeholder is a hint, not a value: it starts with "e.g." so an empty
+   field never reads as filled in, and it is text, so it keeps 4.5:1. */
+.ins-f input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.ins-f select {
+  padding-right: 22px;
+  cursor: pointer;
+}
+
+.ins-f select option {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.ins-f input:focus-visible,
+.ins-f select:focus-visible {
+  outline: none;
+}
+
+.ins-f:focus-within {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+/* A select and its chevron. The wrapper keeps the chevron on the select's
+   line whether or not a hint follows below it. */
+.ins-f-select {
+  position: relative;
+  display: block;
+}
+
+.ins-chev {
+  position: absolute;
+  right: 0;
+  top: calc(50% + 2px);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.ins-f-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.ins-f-value {
+  display: block;
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.ins-form-error {
+  margin: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+  border-left: 4px solid var(--block);
+  background: var(--block-wash);
+  color: var(--block);
+  font-size: 14px;
+}
+
+/* Run pressed on an empty field: a prompt, not a refusal, so it is ink on
+   the sunk ground rather than the block colour. */
+.ins-form-prompt {
+  /* The example button is a 44px line of its own; the text line above it
+     keeps a little room. */
+  padding-block: 6px 0;
+  border-left-color: var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.ins-runrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.ins-runrow .ins-label {
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.ins-btn:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.ins-try {
+  margin: 10px 0 0;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.ins-try-btn {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 620px) {
+  .ins-form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .ins-f-static {
+    grid-column: 1 / -1;
+  }
+
+  .ins-form > .ins-f:nth-child(3) {
+    border-right: 0;
+  }
+
+  .ins-runrow .ins-btn {
+    width: 100%;
+  }
+}
+
+/* ── Integrations: MCP | npm guard | REST ── */
+.ins-tablist {
+  display: flex;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ins-tab {
+  flex: 1 1 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-right: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.ins-tab:last-child {
+  border-right: 0;
+}
+
+.ins-tab[aria-selected="true"] {
+  background: var(--sunk);
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--ink);
+}
+
+.ins-tabpanel {
+  padding: 14px;
+}
+
+.ins-tabpanel h3 {
+  margin: 6px 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.ins-tabpanel > p:not(.ins-label) {
+  margin: 0 0 12px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+/* A version or scope caveat under a tab's body. */
+.ins-tabpanel > p.ins-tab-note {
+  padding: 8px 10px;
+  border-left: 3px solid var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.ins-code {
+  min-width: 0;
+  border: 1px solid var(--rule-2);
+  background: var(--sunk);
+}
+
+.ins-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ins-code-hint {
+  display: none;
+}
+
+.ins-copy {
+  min-width: 72px;
+  min-height: 44px;
+  border: 0;
+  border-left: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.ins-code pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: pre;
+}
+
+@media (max-width: 899px) {
+  .ins-code pre {
+    font-size: 12px;
+  }
+
+  .ins-code-hint {
+    display: inline;
+  }
+}
+
+/* ── Readout ── */
+.ins-outcome {
+  min-width: 0;
+}
+
+.ins-outcome > * + * {
+  margin-top: 12px;
+}
+
+.ins-measuring {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px dashed var(--rule-2);
+  letter-spacing: 0.04em;
+}
+
+.ins-readout,
+.ins-noanswer,
+.ins-live-readout {
+  scroll-margin-top: 16px;
+}
+
+.ins-ro-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 18px;
+  padding: 10px 16px;
+  background: var(--face);
+  color: var(--face-ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.ins-ro-head span {
+  color: var(--face-ink-2);
+}
+
+.ins-ro-head .ins-tag {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 2px 6px;
+  border: 1px solid var(--face-ink-2);
+  border-radius: 2px;
+  color: var(--face-ink);
+  font-weight: 600;
+}
+
+.ins-target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+/* "probed as given; filed under …" when the URL requested and the identity differ. */
+.ins-target-note {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.ins-method {
+  margin-right: 8px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ins-ro-grid {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+}
+
+/* A stored example in the older answer format says so above the readout,
+   outside the folds that close on a phone. */
+.ins-legacy-note {
+  margin: 0;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--sunk);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.ins-legacy-note-solo {
+  margin-bottom: 12px;
+  border: 1px dashed var(--rule-2);
+}
+
+.ins-verdict {
+  min-width: 0;
+  padding: 22px 20px 24px;
+  border-right: 1px solid var(--rule);
+}
+
+.ins-verdict-cap {
+  margin-bottom: 10px;
+}
+
+.ins-srow {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--ink);
+}
+
+.ins-stamp {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 8px 12px;
+  border: 3px solid currentColor;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.1em;
+}
+
+.ins-stamp svg {
+  flex: none;
+}
+
+.ins-stamp small {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.ins-stamp-pass {
+  background: var(--pass-wash);
+  color: var(--pass);
+}
+
+.ins-stamp-block {
+  background: var(--block-wash);
+  color: var(--block);
+}
+
+.ins-srow .ins-stamp {
+  border: 0;
+  border-right: 1px solid var(--ink);
+  border-radius: 0;
+}
+
+.ins-srow-tally {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.ins-srow-tally b {
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1;
+  /* "1 / 9" is one figure: it never breaks across lines. */
+  white-space: nowrap;
+}
+
+/* From 1000px up the verdict column is a fixed 340px. At 40px the BLOCK stamp
+   left the tally about 90px, too little for "1 / 9" and its label, so the
+   stamp gives way in that column. */
+@media (min-width: 1000px) {
+  .ins-srow .ins-stamp {
+    font-size: 32px;
+    letter-spacing: 0.06em;
+  }
+}
+
+.ins-headline {
+  margin: 18px 0 6px;
+  font-family: var(--font-sans);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.ins-readout-block .ins-headline {
+  color: var(--block);
+}
+
+.ins-headline:focus {
+  outline: none;
+}
+
+.ins-headline:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.ins-tripped-codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.ins-tripped-codes code {
+  padding: 3px 6px;
+  border: 1px solid var(--block);
+  border-radius: 2px;
+  background: var(--block-wash);
+  color: var(--block);
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ins-verdict-line {
+  margin: 0 0 4px;
+  color: var(--ink-2);
+}
+
+.ins-tally {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+
+.ins-tally dd {
+  margin: 4px 0 0;
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ins-tally .ins-label {
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+/* The line under a tally figure, inside its dd. */
+.ins-dd-sub {
+  display: block;
+  margin-top: 4px;
+}
+
+.ins-notmean {
+  margin-top: 20px;
+  padding: 12px 14px;
+  border: 1px dashed var(--rule-2);
+  background: var(--sunk);
+}
+
+.ins-notmean ul {
+  margin: 8px 0 0;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  list-style: none;
+}
+
+.ins-notmean li {
+  position: relative;
+  margin-top: 4px;
+  padding-left: 16px;
+}
+
+.ins-notmean li::before {
+  content: "—";
+  position: absolute;
+  left: 0;
+  color: var(--ink-3);
+}
+
+.ins-meas {
+  min-width: 0;
+}
+
+/* Measurement rows: a list of labelled rows, laid out as columns on desktop. */
+.ins-mt {
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+  list-style: none;
+}
+
+.ins-mt > li {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1.1fr) minmax(0, 1fr) 128px;
+  gap: 0 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ins-mt > .ins-mt-hd {
+  padding: 10px 16px;
+  border-bottom-color: var(--rule-2);
+}
+
+.ins-mt h4 {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.ins-mt dl {
+  display: contents;
+}
+
+.ins-mt dl > div {
+  min-width: 0;
+}
+
+.ins-mt dt {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.ins-mt dd {
+  margin: 0;
+}
+
+.ins-mt-v dd {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.ins-mt-ref dd {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.ins-mt-r dd {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ins-mt-sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ins-tone-ok {
+  color: var(--pass);
+}
+
+.ins-tone-tripped {
+  color: var(--block);
+}
+
+.ins-tone-not_reported,
+.ins-tone-info {
+  color: var(--ink-3);
+}
+
+/* Folds: open on wide screens, collapsed on phones by use-fold-below-760. */
+.ins-fold {
+  border-bottom: 1px solid var(--rule);
+}
+
+.ins-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 16px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.ins-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ins-fold > summary::after {
+  content: "+";
+  margin-left: auto;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.ins-fold[open] > summary::after {
+  content: "–";
+}
+
+.ins-fold > summary .ins-label b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ins-fold-body {
+  padding: 0 16px 16px;
+}
+
+.ins-cgrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+  border-left: 1px solid var(--rule);
+  list-style: none;
+}
+
+.ins-cgrid li {
+  min-width: 0;
+  padding: 8px 10px;
+  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.ins-cgrid li b {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ins-c-clear b {
+  color: var(--pass);
+}
+
+.ins-c-tripped {
+  background: var(--block-wash);
+  color: var(--block);
+}
+
+.ins-c-tripped b {
+  color: var(--block);
+}
+
+.ins-c-not_reported {
+  background: repeating-linear-gradient(135deg, transparent 0 6px, var(--sunk) 6px 8px);
+  color: var(--ink-3);
+}
+
+.ins-c-not_reported b {
+  color: var(--ink-3);
+}
+
+.ins-c-reason {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.ins-legend {
+  margin: 10px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.ins-legend b {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ins-notes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ins-note {
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+
+.ins-note code {
+  display: block;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ins-ev {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 24px;
+  align-items: center;
+}
+
+.ins-bar {
+  position: relative;
+  height: 10px;
+  border: 1px solid var(--ink);
+  background: repeating-linear-gradient(90deg, transparent 0 9.5%, var(--rule) 9.5% 10%);
+}
+
+.ins-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ink);
+}
+
+.ins-dims {
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.ins-dims-missing {
+  color: var(--ink-3);
+}
+
+.ins-next {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--ink);
+}
+
+.ins-next > div {
+  min-width: 0;
+  padding: 16px;
+  border-right: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.ins-next > div:last-child {
+  border-right: 0;
+}
+
+.ins-next b {
+  display: block;
+  margin: 6px 0 4px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ins-noanswer-body {
+  padding: 4px 20px 20px;
+}
+
+.ins-noanswer-body p {
+  margin: 0 0 6px;
+  color: var(--ink-2);
+}
+
+.ins-noanswer-body .ins-noanswer-advice {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@media (max-width: 999px) {
+  .ins-ro-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ins-verdict {
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .ins-cgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 759px) {
+  .ins-mt > .ins-mt-hd {
+    display: none;
+  }
+
+  .ins-mt > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+  }
+
+  .ins-mt h4 {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .ins-mt-r {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+
+  .ins-mt-v,
+  .ins-mt-ref {
+    grid-column: 1 / -1;
+  }
+
+  .ins-mt-ref {
+    margin-top: 4px;
+  }
+
+  /* On a phone the "Compared with" label is visible. */
+  .ins-mt-ref dt {
+    position: static;
+    display: inline;
+    width: auto;
+    height: auto;
+    margin-right: 6px;
+    clip: auto;
+    color: var(--ink-3);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .ins-mt-ref dd {
+    display: inline;
+  }
+
+  .ins-notes,
+  .ins-next,
+  .ins-ev {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ins-next > div {
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .ins-stamp {
+    font-size: 34px;
+  }
+
+  .ins-srow-tally b {
+    font-size: 22px;
+  }
+}
+
+@media (max-width: 380px) {
+  .ins-srow {
+    flex-wrap: wrap;
+  }
+
+  .ins-srow .ins-stamp {
+    border-right: 0;
+    border-bottom: 1px solid var(--ink);
+    width: 100%;
+  }
+}
+
+/* ── Compact BLOCK strip and the full code list ── */
+.ins-blk {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 18px 28px;
+  align-items: center;
+  padding: 18px 20px;
+  border: 1px solid var(--ink);
+  border-left: 6px solid var(--block);
+  background: var(--panel);
+}
+
+.ins-stamp-compact {
+  padding: 6px 12px;
+  border-width: 2px;
+  font-size: 24px;
+}
+
+.ins-blk code {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ins-blk p {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+}
+
+.ins-blk-meta {
+  text-align: right;
+}
+
+.ins-codes-cap {
+  margin: 16px 0 8px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.ins-codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ins-codes li {
+  padding: 7px 8px;
+  border: 1px dashed var(--rule-2);
+  border-radius: 2px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+
+.ins-codes li.ins-codes-tripped {
+  border: 1px solid var(--block);
+  background: var(--block-wash);
+  color: var(--block);
+  font-weight: 600;
+}
+
+@media (max-width: 759px) {
+  .ins-blk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ins-blk .ins-stamp {
+    justify-self: start;
+  }
+
+  .ins-blk-meta {
+    text-align: left;
+  }
+}
+
+/* An inline link inside a measurement keeps its line height but gets a 44px
+   hit area. */
+.ins-mt-sub a {
+  display: inline-block;
+  padding: 14px 0;
+  margin: -14px 0;
+}
+
+/* ── Section header: §NN, title, ink rule, window and time on the right ── */
+.ins-sec {
+  margin-top: 72px;
+}
+
+.ins-home > .ins-sec,
+.ins-home > * + .ins-sec {
+  margin-top: 72px;
+}
+
+.ins-sh {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 14px;
+  margin-bottom: 22px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ink);
+}
+
+.ins-sh-n {
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ins-sh h2 {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
+}
+
+.ins-sh-meta {
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: right;
+}
+
+.ins-win {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 4px;
+  border: 1px solid var(--ink-3);
+  border-radius: 2px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.ins-fine {
+  margin: 12px 0 0;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.ins-lrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  margin: 4px 0 0;
+  font-size: 14px;
+}
+
+@media (max-width: 759px) {
+  .ins-sh {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .ins-sh-meta {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+
+  .ins-sec,
+  .ins-home > .ins-sec,
+  .ins-home > * + .ins-sec {
+    margin-top: 56px;
+  }
+}
+
+/* ── Hero additions: spec row and the data line from the State report ── */
+.ins-hero-aside {
+  grid-area: aside;
+  min-width: 0;
+}
+
+.ins-hero-form {
+  grid-area: form;
+  min-width: 0;
+  /* /#check scrolls here; keep a little paper above the panel. */
+  scroll-margin-top: 16px;
+}
+
+.ins-hero-int {
+  grid-area: int;
+  min-width: 0;
+}
+
+.ins-spec {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 8px 0 0;
+  border-top: 1px solid var(--rule-2);
+}
+
+@media (max-width: 999px) {
+  .ins-spec {
+    margin-top: 0;
+  }
+}
+
+.ins-spec > div {
+  padding: 12px 12px 0 0;
+}
+
+.ins-spec dd {
+  margin: 6px 0 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.ins-dataline {
+  margin: 28px 0 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--rule-2);
+  color: var(--ink-2);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+.ins-dataline .ins-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+@media (max-width: 759px) {
+  .ins-spec {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ins-spec > div {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--rule);
+  }
+}
+
+/* ── Index gauges ── */
+.ins-idx {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: -22px 0 0;
+  border-bottom: 1px solid var(--ink);
+}
+
+.ins-idx > div {
+  min-width: 0;
+  padding: 18px 20px 20px 0;
+  border-right: 1px solid var(--rule);
+}
+
+.ins-idx > div + div {
+  padding-left: 20px;
+}
+
+.ins-idx > div:last-child {
+  border-right: 0;
+}
+
+.ins-idx dd {
+  margin: 10px 0 4px;
+  font-family: var(--font-mono);
+  font-size: clamp(30px, 3.6vw, 46px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* "at least" above a gauge whose read stopped at the row cap. */
+.ins-idx-floor {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* The line under a gauge figure, inside its dd. */
+.ins-idx-sub {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+
+@media (max-width: 759px) {
+  .ins-idx {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ins-idx > div,
+  .ins-idx > div + div {
+    padding: 16px 12px 16px 0;
+  }
+
+  .ins-idx > div:nth-child(2n) {
+    padding-left: 14px;
+    border-right: 0;
+  }
+
+  .ins-idx > div:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--rule);
+  }
+}
+
+/* ── Charts and the State teaser ── */
+.ins-st {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 40px;
+  align-items: start;
+}
+
+.ins-st2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 24px;
+}
+
+/* The home teaser stacks hosts and sources in its narrow column. */
+.ins-st-hosts > .ins-chart + .ins-chart {
+  margin-top: 28px;
+}
+
+.ins-chart {
+  min-width: 0;
+  margin: 0;
+  padding: 16px 16px 10px;
+  border: 1px solid var(--ink);
+  background: var(--panel);
+}
+
+.ins-chart-svg {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  overflow: visible;
+}
+
+.ins-chart-svg text {
+  font-family: var(--font-mono);
+}
+
+.ins-chart-cap {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+@media (max-width: 999px) {
+  .ins-st,
+  .ins-st2 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+
+/* ── Nova row and the return banner ── */
+.ins-nova {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 16px 28px;
+  align-items: center;
+  padding: 20px 0;
+  border-top: 1px solid var(--rule-2);
+  border-bottom: 1px solid var(--rule-2);
+}
+
+.ins-nova h2 {
+  margin: 0;
+}
+
+.ins-nova p {
+  margin: 0;
+  max-width: 720px;
+  color: var(--ink-2);
+}
+
+.ins-nova strong {
+  color: var(--ink);
+}
+
+.ins-nova-return {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-top: 20px;
+  padding: 4px 14px;
+  border: 1px solid var(--ink);
+  background: var(--panel);
+  font-size: 14px;
+}
+
+.ins-nova-return p {
+  margin: 0;
+}
+
+@media (max-width: 759px) {
+  .ins-nova {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ins-nova .ins-btn {
+    justify-self: start;
+  }
+}
+
+/* ── Tables (index, saved checks, colophon, payee pairs) ── */
+.ins-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--ink);
+  background: var(--panel);
+}
+
+.ins-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ins-table th,
+.ins-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ins-table th {
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ins-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.ins-table td.ins-num,
+.ins-table th.ins-num {
+  text-align: right;
+}
+
+/* A figure such as "2,298 / 2,304" is one value: it never wraps. */
+.ins-table td.ins-num {
+  white-space: nowrap;
+}
+
+/* On a phone a long column heading may take two lines, so the figures under
+   it keep their width without pushing the table past the screen. */
+@media (max-width: 759px) {
+  .ins-table th {
+    white-space: normal;
+  }
+}
+
+.ins-prose {
+  max-width: 760px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.ins-prose p {
+  margin: 0 0 12px;
+}
+
+.ins-prose h3 {
+  margin: 24px 0 8px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ins-page-head {
+  padding-top: 48px;
+}
+
+.ins-page-head h1 {
+  margin: 12px 0 14px;
+  font-family: var(--font-sans);
+  font-size: clamp(30px, 3.6vw, 44px);
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+
+.ins-defs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  border-top: 1px solid var(--ink);
+}
+
+.ins-defs > div {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: 6px 24px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ins-defs dt {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ins-defs dd {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+@media (max-width: 759px) {
+  .ins-defs > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ins-page-head {
+    padding-top: 28px;
+  }
+}
+
+/* ── Inner pages: index, listing, state, developers ── */
+.ins-checkidx,
+.ins-listing,
+.ins-state,
+.ins-dev {
+  padding-bottom: 16px;
+}
+
+.ins-kind {
+  margin: 14px 0 0;
+  color: var(--ink);
+}
+
+/* /check: the size of the 7-day index, and the note when a list is cut. */
+.ins-idx-size {
+  margin: -8px 0 14px;
+  color: var(--ink-3);
+}
+
+.ins-trunc {
+  padding: 8px 12px;
+  border-left: 3px solid var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.ins-gap {
+  margin-top: 24px;
+}
+
+.ins-subhead {
+  margin: 28px 0 8px;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.ins-prose ul,
+ul.ins-prose {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  list-style: disc;
+}
+
+.ins-prose li {
+  margin: 0 0 6px;
+}
+
+.ins-prose code,
+.ins-fine code,
+.ins-defs code,
+.ins-table code {
+  overflow-wrap: anywhere;
+}
+
+/* Codes and JSON keys rendered with <Breakable>: they break after "_" and
+   ".", never inside a word. */
+.ins-table code.ins-tokens {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.ins-pbar-title {
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+/* Index search: query, method (on /check) and the button on one row; stacked
+   below 900px. The third column is empty when a form has no method cell. */
+.ins-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  margin-bottom: 20px;
+}
+
+.ins-search .ins-f {
+  border-bottom: 0;
+}
+
+.ins-search .ins-f-url {
+  grid-column: auto;
+  border-right: 1px solid var(--rule);
+}
+
+.ins-search-method {
+  min-width: 150px;
+}
+
+.ins-search-run {
+  display: flex;
+  align-items: center;
+  padding: 12px 14px;
+}
+
+/* "scrolls →" above a wide table, only where the table is wider than the screen. */
+.ins-scroll-hint {
+  display: none;
+  margin: 0 0 6px;
+  text-align: right;
+}
+
+@media (max-width: 759px) {
+  .ins-scroll-hint {
+    display: block;
+  }
+}
+
+.ins-row-link {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.ins-row-link b {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ins-row-link span {
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.ins-idx-table td:first-child {
+  min-width: 220px;
+  max-width: 420px;
+}
+
+.ins-cell-sub {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+/* Listing faceplate */
+.ins-crumb {
+  padding-top: 20px;
+}
+
+.ins-face {
+  margin-top: 8px;
+}
+
+.ins-face-body {
+  padding: 18px 20px 6px;
+}
+
+.ins-face-body h1 {
+  margin: 0 0 8px;
+  font-family: var(--font-sans);
+  font-size: clamp(26px, 3.2vw, 38px);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.ins-face .ins-target {
+  padding: 0 0 14px;
+  border: 0;
+}
+
+.ins-face .ins-target code {
+  overflow-wrap: anywhere;
+}
+
+.ins-livecheck > * + * {
+  margin-top: 20px;
+}
+
+.ins-form-live {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.ins-form-live > .ins-f:last-child {
+  border-right: 0;
+}
+
+/* Circle allowlist card */
+.ins-allowlist-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  font-size: 14px;
+}
+
+.ins-allowlist-body p {
+  margin: 0;
+}
+
+.ins-allowlist-warning {
+  padding: 10px 12px;
+  border-left: 3px solid var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.ins-allowlist-warning .ins-label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+/* The guard's version caveat on /developers. */
+.ins-prose .ins-version-note {
+  padding: 10px 12px;
+  border-left: 3px solid var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.ins-version-note .ins-label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+/* Developers */
+.ins-meaning {
+  max-width: 760px;
+  margin: 20px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--ink);
+  background: var(--panel);
+  font-size: 15px;
+}
+
+.ins-meaning .ins-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.ins-dev-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 28px;
+  align-items: start;
+}
+
+@media (max-width: 899px) {
+  .ins-dev-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .ins-search {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ins-search .ins-f {
+    border-right: 0;
+    border-bottom: 1px solid var(--field);
+  }
+
+  .ins-search-run .ins-btn {
+    width: 100%;
+  }
+}
+
+@media (max-width: 759px) {
+  .ins-form-live {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ins-form-live > .ins-f {
+    border-right: 0;
+  }
+
+  .ins-face-body {
+    padding: 14px 14px 4px;
+  }
+}
+
+@media (max-width: 759px) {
+  .ins-idx-table td:first-child {
+    min-width: 170px;
+  }
+}

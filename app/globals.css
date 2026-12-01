@@ -24,6 +24,9 @@
    and a `@layer utilities` block seen before it would register that layer
    first and put every Tailwind utility behind it in the cascade. */
 @import "../styles/surface.css";
+/* The Instrument surface, scoped to [data-surface="instrument"]. After
+   surface.css so its unlayered body rule can replace the violet ground. */
+@import "../styles/instrument.css";
 
 /* One palette for the whole product.
  *

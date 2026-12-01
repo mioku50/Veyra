@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { NextRequest } from "next/server.js";
 import type { CommerceReceipt } from "../lib/commerce/receipts.ts";
 import { operatorLoginDestination } from "../lib/navigation/frozen.ts";
+import { isInstrumentPath } from "../lib/navigation/instrument.ts";
 import { COOKIE_NAME, issueSellerSession } from "../lib/seller/session.ts";
 import { proxy } from "../proxy.ts";
 
@@ -111,6 +112,25 @@ if (base) {
     new URL(legacyOpenApi.headers.get("location")!, localOrigin).pathname,
     "/openapi/veyra-agent-api-v1.json",
   );
+
+  /* Two shells, one root layout. The public Instrument pages carry the
+     instrument wrapper and none of the legacy chrome; Nova and the console
+     keep the Topbar. A page that showed both would have two navigations. */
+  for (const path of ["/", "/check", "/state", "/developers"]) {
+    assert(isInstrumentPath(path), path);
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    const html = await response.text();
+    assert(html.includes('data-surface="instrument"'), `${path} must render inside the instrument shell`);
+    assert(html.includes('data-testid="instrument-nav"'), `${path} must render the instrument header`);
+    assert(!html.includes('data-testid="public-nav"'), `${path} must not render the legacy Topbar as well`);
+  }
+  {
+    const novaHtml = await novaResponse.text();
+    assert(!isInstrumentPath("/nova"));
+    assert(!novaHtml.includes('data-surface="instrument"'), "/nova keeps its own theme");
+    assert(novaHtml.includes('data-testid="public-nav"'), "/nova keeps the legacy Topbar");
+  }
 
   // The browser gate supplies a paid receipt with all five public links.
   if (process.argv.includes("--check-receipts")) {

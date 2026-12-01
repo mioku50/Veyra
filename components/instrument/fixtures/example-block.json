@@ -1,0 +1,102 @@
+{
+  "capturedAt": "2026-11-30T19:36:30.000Z",
+  "source": "POST https://agent-commerce-six.vercel.app/api/x402/v1/verdict (production, Sec-GPC: 1), raw body unchanged",
+  "request": {
+    "resource": "https://api.aisa.one/apis/v2/apollo/labels",
+    "budgetUsdc": 0.01
+  },
+  "status": 200,
+  "body": {
+    "verdictVersion": "veyra-trust-api-verdict-v1",
+    "probeVersion": "veyra-x402-probe-v1",
+    "policyVersion": "veyra-trust-policy-v1",
+    "resource": "https://api.aisa.one/apis/v2/apollo/labels",
+    "resourceKey": "68a42b9a50331d2fda07be61e5eceb5223f9acb3cc8d0531cdcc5f70da929fbb",
+    "method": "GET",
+    "baseline": "veyra_history",
+    "decision": "ALLOW_WITH_LIMITS",
+    "granted": false,
+    "payTo": "0x8e558e15A0Bc6e79b753B7d5Db38FAF0011a1002",
+    "network": "eip155:5042",
+    "priceUsdc": 0.1,
+    "maxExposureUsdc": 0.01,
+    "postCallVerificationRequired": false,
+    "probe": {
+      "reachable": true,
+      "respondedWith402": true,
+      "challengeParseable": true,
+      "httpStatus": 402,
+      "latencyMs": 324,
+      "integrityScore": 75,
+      "catalogDrift": [],
+      "criticalFailure": null,
+      "failedChecks": [
+        "declares_input_schema",
+        "declares_output_schema",
+        "provider_documented"
+      ]
+    },
+    "evidence": {
+      "coverage": 50,
+      "observedDimensions": [
+        "protocol_integrity",
+        "catalog_integrity",
+        "statistical_availability"
+      ],
+      "missingDimensions": [
+        "veyra_reputation",
+        "erc8183_execution",
+        "evaluator_verdicts"
+      ],
+      "statisticalEvidenceAvailable": true,
+      "observations": 26
+    },
+    "alerts": [],
+    "preflight": {
+      "result": "block",
+      "blocking": [
+        {
+          "code": "over_budget",
+          "detail": "Quoted price 0.100000 USDC exceeds caller budget 0.010000 USDC.",
+          "meta": {
+            "priceUsdc": 0.1,
+            "budgetUsdc": 0.01
+          }
+        }
+      ],
+      "notes": [
+        {
+          "code": "missing_input_schema",
+          "detail": "Challenge and catalog do not declare an input schema."
+        },
+        {
+          "code": "missing_output_schema",
+          "detail": "Challenge and catalog do not declare an output schema."
+        },
+        {
+          "code": "provider_undocumented",
+          "detail": "No provider documentation URL is declared."
+        },
+        {
+          "code": "no_reputation_data",
+          "detail": "No historical Veyra reputation data is available for this counterparty."
+        }
+      ]
+    },
+    "reasons": [
+      "NO_REPUTATION_DATA"
+    ],
+    "explanation": "The endpoint asks 0.100000 USDC, above the 0.010000 USDC budget.",
+    "evidenceHash": "0x1a3f2198ce7dc7aa38e673349bda8d6e7b51805f41286f795e44980e3703417d",
+    "issuedAt": "2026-11-30T19:36:30.282Z",
+    "expiresAt": "2026-11-30T19:41:30.282Z",
+    "signed": false,
+    "clearance": null,
+    "upgrade": {
+      "reason": "A verdict probes the live offer once. Endpoint history returns observed latency, uptime, price and payee changes on Arc mainnet.",
+      "endpoint": "/api/x402/v1/arc/history",
+      "priceUsdc": 0.005,
+      "network": "eip155:5042"
+    }
+  }
+}
