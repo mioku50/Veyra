@@ -13,7 +13,8 @@ A fail-closed `fetch` wrapper for x402 buyers. When an endpoint answers `402 Pay
 | `200`, `preflight.result: "pass"` | Returns a rebuilt `402` that holds **only** the Arc mainnet USDC accept Veyra evaluated (`preflight.offer`: scheme, network, asset, payee and amount must all match, and so must every amount the accept states, `amount` and `maxAmountRequired`). Every other accept and network is dropped from the `PAYMENT-REQUIRED` header and from the body alike, so neither an x402 v2 nor a v1 client can sign a different payee or price. |
 | `200`, `preflight.result: "block"` | Throws `VeyraBlockedError` with `blocking`, `notes` and `checks`. |
 | Any other `4xx` (for example `422 arc_mainnet_not_offered`, `422 no_payable_challenge`, `400 budget_invalid`) | Throws `VeyraBlockedError` with `unavailable: false`, `refusalCode` and the refusal's `preflight.blocking` when present. This is a block whatever `onVeyraUnavailable` says. |
-| Network error, timeout, `5xx`, `429`, a body that is not JSON, or a `403` security challenge page (`text/html` or `x-vercel-mitigated`) | Veyra could not answer. By default throws `VeyraBlockedError` with `unavailable: true` and `unavailableReason`. |
+| A `5xx` whose JSON body carries a block `preflight` (`502 endpoint_unreachable`: Veyra could not reach the seller) | The same refusal: `unavailable: false`, a block whatever `onVeyraUnavailable` says. The seller has just answered your client, so failing to answer Veyra's probe is not a reason to fail open. |
+| Network error, timeout, any other `5xx`, `429`, a body that is not JSON, or a `403` security challenge page (`text/html` or `x-vercel-mitigated`) | Veyra could not answer. By default throws `VeyraBlockedError` with `unavailable: true` and `unavailableReason`. |
 
 The guard also blocks, before asking Veyra:
 
@@ -35,7 +36,7 @@ Each verdict carries `preflight.checks`: one entry per block condition, in a fix
 
 ## Fail-open is opt-in
 
-`onVeyraUnavailable` defaults to `"block"`. With `"allow"`, when Veyra cannot answer, the guard returns the **raw, unfiltered** `402`: it is fail-open, and your client may then pay any accept it likes. A refusal from Veyra still blocks. A cancel through your own `AbortSignal` is passed through as the abort, never turned into `allow`.
+`onVeyraUnavailable` defaults to `"block"`. With `"allow"`, when Veyra cannot answer, the guard returns the **raw, unfiltered** `402`: it is fail-open, and your client may then pay any accept it likes. A refusal from Veyra still blocks, including `502 endpoint_unreachable` with its block preflight. A cancel through your own `AbortSignal` is passed through as the abort, never turned into `allow`.
 
 ## Example: wrapping an x402 `fetch` client
 
@@ -77,7 +78,7 @@ The behaviour changes in ways callers of 0.1.0 can notice, so this is a minor re
 - On pass, the returned `402` holds only the evaluated Arc accept, in the `PAYMENT-REQUIRED` header and in the body. 0.1.0 returned the seller's `402` untouched.
 - Every amount an accept states must match: an accept whose `amount` and `maxAmountRequired` differ is a `challenge_mismatch`.
 - A `PAYMENT-REQUIRED` header that cannot be decoded, or whose `accepts` is not an array, is `challenge_unreadable`. It is never passed through.
-- Any `4xx` refusal from Veyra is a block, even with `onVeyraUnavailable: "allow"`. 0.1.0 treated refusals as "Veyra unavailable".
+- Any `4xx` refusal from Veyra is a block, even with `onVeyraUnavailable: "allow"`, and so is a `5xx` that carries a block preflight (`502 endpoint_unreachable`). 0.1.0 treated refusals as "Veyra unavailable".
 - A security challenge page is reported as `unavailableReason: "security_challenge"`.
 - The real request method is checked. `PUT`, `PATCH`, `DELETE` and `HEAD` are blocked instead of being checked as `GET`.
 - The caller's `AbortSignal` is combined with the verdict timeout.

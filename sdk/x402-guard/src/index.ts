@@ -89,8 +89,9 @@ export type GuardedFetchOptions = {
   /**
    * What to do when Veyra cannot answer (network error, timeout, 5xx, 429,
    * a security challenge page or an unreadable body). "allow" returns the raw,
-   * unfiltered 402: it is fail-open. A refusal from Veyra (any other 4xx) is a
-   * block whatever this says.
+   * unfiltered 402: it is fail-open. A refusal from Veyra (any other 4xx, or a
+   * 5xx whose JSON body carries a block preflight, such as 502
+   * endpoint_unreachable) is a block whatever this says.
    */
   onVeyraUnavailable?: "block" | "allow";
   /**
@@ -207,6 +208,22 @@ function isAbort(error: unknown): boolean {
   return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
 }
 
+/**
+ * A 5xx body that is Veyra's own refusal: JSON carrying a block preflight, as
+ * 502 endpoint_unreachable does. Null for anything else, which leaves the 5xx
+ * meaning "Veyra could not answer".
+ */
+async function serverRefusalBody(res: Response): Promise<Json | null> {
+  let body: unknown;
+  try {
+    body = JSON.parse(await res.text());
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    return null;
+  }
+  return isObject(body) && isVerdictPreflight(body.preflight) && body.preflight.result === "block" ? body : null;
+}
+
 /** Reads Veyra's answer. Throws Unavailable or Refused; returns a verdict only on 2xx. */
 async function readVerdict(res: Response): Promise<VeyraVerdictResponse> {
   const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
@@ -217,6 +234,12 @@ async function readVerdict(res: Response): Promise<VeyraVerdictResponse> {
   const twoHundred = res.status >= 200 && res.status < 300;
   const fourHundred = res.status >= 400 && res.status < 500;
   if (!twoHundred && !fourHundred) {
+    /* Veyra could not reach the seller (502 endpoint_unreachable) and says so
+       with a block preflight. That is a fact about the seller, not Veyra
+       being down: the agent has just had a 402 from it, so a seller that drops
+       or stalls Veyra's probe must not get the fail-open path. */
+    const refusal = res.status >= 500 ? await serverRefusalBody(res) : null;
+    if (refusal) throw new Refused(res.status, refusal);
     throw new Unavailable("server_error", `Veyra answered HTTP ${res.status}`, res.status);
   }
   let body: unknown;
@@ -519,7 +542,7 @@ function hasCredentials(resource: string): boolean {
  * fetch that asks Veyra before an x402 payment. Non-402 answers pass through.
  * On a 402 it requests Veyra's free verdict and:
  * - on pass, returns a rebuilt 402 holding only the Arc accept Veyra evaluated;
- * - on block or a refusal (any 4xx), throws VeyraBlockedError;
+ * - on block or a refusal (any 4xx, or a 5xx carrying a block preflight), throws VeyraBlockedError;
  * - when Veyra cannot answer, throws (default) or returns the raw 402 ("allow").
  */
 export async function guardedFetch(

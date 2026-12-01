@@ -666,3 +666,60 @@ test("@x402/core reads the rebuilt v1 body and selects the Arc accept; @x402/evm
   // ...but the official v1 signer has no chain id for it: no v1 payload can be built for Arc with @x402/evm.
   await assert.rejects(arcV1.createPaymentPayload(required), /Unsupported v1 network/);
 });
+
+test("a 5xx carrying a block preflight is a refusal even with allow; any other 5xx stays unavailable", async () => {
+  const unreachable = {
+    error: { code: "endpoint_unreachable", message: "The endpoint did not answer." },
+    resource,
+    method: "GET",
+    preflight: {
+      result: "block",
+      blocking: [{ code: "endpoint_unreachable", detail: "Endpoint did not respond to the probe request." }],
+      notes: [],
+      checks: [
+        { code: "endpoint_unreachable", status: "tripped", detail: "Endpoint did not respond to the probe request." },
+        { code: "no_402_response", status: "not_reported", reason: "precondition_failed" },
+      ],
+      summary: { total: 9, tripped: 1, clear: 0, notReported: 8 },
+      offer: null,
+    },
+  };
+  for (const failMode of ["allow", "block"] as const) {
+    const { fetchImpl } = stub(() => v2Response([arcAccept()]), () => Response.json(unreachable, { status: 502 }));
+    await rejectsBlocked(
+      guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, onVeyraUnavailable: failMode, fetchImpl }),
+      (error) => {
+        assert.equal(error.unavailable, false, `${failMode}: Veyra's refusal is a block`);
+        assert.equal(error.unavailableReason, undefined);
+        assert.equal(error.status, 502);
+        assert.equal(error.refusalCode, "endpoint_unreachable");
+        assert.equal(error.blocking[0]?.code, "endpoint_unreachable");
+        assert.equal(error.checks[0]?.status, "tripped");
+      },
+    );
+  }
+
+  // Not a refusal: no preflight, a pass preflight, or a body that is not JSON.
+  const notRefusals: Array<() => Response> = [
+    () => Response.json({ error: { code: "unavailable", message: "The Trust API cannot answer right now." } }, { status: 503 }),
+    () => Response.json({ ...unreachable, preflight: { ...unreachable.preflight, result: "pass", blocking: [] } }, { status: 500 }),
+    () => new Response("<html>Bad gateway</html>", { status: 502, headers: { "content-type": "text/html" } }),
+  ];
+  for (const reply of notRefusals) {
+    const raw = new Response("402-body", { status: 402, headers: { "PAYMENT-REQUIRED": "raw" } });
+    const allowMode = stub(() => raw, reply);
+    const allowed = await guardedFetch(resource, { method: "GET" }, {
+      budgetUsdc: 0.25, verdictUrl, onVeyraUnavailable: "allow", fetchImpl: allowMode.fetchImpl,
+    });
+    assert.equal(allowed, raw, "a 5xx without a block preflight is Veyra being unavailable");
+
+    const blockMode = stub(() => v2Response([arcAccept()]), reply);
+    await rejectsBlocked(
+      guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl: blockMode.fetchImpl }),
+      (error) => {
+        assert.equal(error.unavailable, true);
+        assert.equal(error.unavailableReason, "server_error");
+      },
+    );
+  }
+});
