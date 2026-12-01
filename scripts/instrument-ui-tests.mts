@@ -1284,4 +1284,20 @@ for (const [name, source, region] of [
 // The status strip wraps below 360px instead of being cut off.
 assert(/@media \(max-width: 359px\) \{\s*\.ins-strip-row \{\s*flex-wrap: wrap;/.test(css), "the strip wraps on a 320px screen");
 
+/* ── Load, errors and share cards (round 2) ── */
+// The legacy fonts are not preloaded: no instrument page renders them.
+const rootLayout = read("app/layout.tsx");
+assert((rootLayout.match(/preload: false/g) ?? []).length === 2, "DM Sans and JetBrains Mono are not preloaded");
+// A render error on an instrument page stays inside the instrument layout, with a way on.
+const instrumentError = read(`${GROUP}/error.tsx`);
+assert(instrumentError.startsWith("/**") && instrumentError.includes('"use client";'), "the error boundary is a client component");
+assert(instrumentError.includes("onClick={() => retry()}") && instrumentError.includes('href="/#check"') && instrumentError.includes('href="/check"'),
+  "the instrument error page offers Try again and links on");
+assert(!FORBIDDEN.test(instrumentError));
+// Share cards name their image type, and /developers has its own card text.
+assert(read("lib/home-metadata.ts").includes('type: "image/png"'), "the site card names its type");
+assert(statePage.includes('url: "/state/opengraph-image",\n  type: "image/png"'), "the /state card names its type");
+assert(developersPage.includes("const SHARED_TITLE = `${DEVELOPERS_TITLE} | ${BRAND.name}`;")
+  && developersPage.includes("twitter: { card: \"summary_large_image\", title: SHARED_TITLE"), "/developers has a branded share title");
+
 console.log("[instrument-ui-test] passed: multiple_arc_offers words, /developers guard text and schema-driven field reference, guard version in the footer and the npm tab");

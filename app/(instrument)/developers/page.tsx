@@ -35,11 +35,15 @@ import {
 } from "@/lib/x402/trust-api/preflight-schema";
 import { TRUST_API_MAX_BUDGET_USDC, TRUST_API_VERDICT_TTL_SECONDS } from "@/lib/x402/trust-api/verdict";
 
+const SHARED_TITLE = `${DEVELOPERS_TITLE} | ${BRAND.name}`;
+
 export const metadata: Metadata = {
   title: DEVELOPERS_TITLE,
   description: DEVELOPERS_DESCRIPTION,
   alternates: { canonical: `${VEYRA_ORIGIN}/developers` },
-  openGraph: { title: DEVELOPERS_TITLE, description: DEVELOPERS_DESCRIPTION, url: `${VEYRA_ORIGIN}/developers`, images: [SITE_OPEN_GRAPH_IMAGE] },
+  openGraph: { title: SHARED_TITLE, description: DEVELOPERS_DESCRIPTION, url: `${VEYRA_ORIGIN}/developers`, images: [SITE_OPEN_GRAPH_IMAGE] },
+  // Its own card text: without it the page fell back to the site-wide Twitter title and description.
+  twitter: { card: "summary_large_image", title: SHARED_TITLE, description: DEVELOPERS_DESCRIPTION, images: [SITE_OPEN_GRAPH_IMAGE] },
 };
 
 const snippet = (id: "mcp" | "npm" | "rest") => INTEGRATION_SNIPPETS.find((entry) => entry.id === id)!;

@@ -66,16 +66,21 @@ export const metadata: Metadata = {
   },
 };
 
+/* Not preloaded: the instrument pages (the front door) never render DM Sans
+   or JetBrains Mono, and a preload made every one of them download both. The
+   pages that use them swap them in when they render. */
 const dmSans = DM_Sans({
   variable: "--font-dm-sans",
   display: "swap",
   subsets: ["latin"],
+  preload: false,
 });
 
 const jetBrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
   display: "swap",
   subsets: ["latin"],
+  preload: false,
 });
 
 export default function RootLayout({

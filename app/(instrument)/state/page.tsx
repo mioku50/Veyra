@@ -32,6 +32,7 @@ const description =
    page automatically, so it is named here. */
 const STATE_OPEN_GRAPH_IMAGE = {
   url: "/state/opengraph-image",
+  type: "image/png",
   width: 1200,
   height: 630,
   alt: `State of Arc x402 · Observed by ${BRAND.name}`,

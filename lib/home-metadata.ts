@@ -21,6 +21,7 @@ export const DEVELOPERS_DESCRIPTION =
  *  openGraph, so they name it. */
 export const SITE_OPEN_GRAPH_IMAGE = {
   url: "/opengraph-image",
+  type: "image/png",
   width: 1200,
   height: 630,
   alt: `${BRAND.name} · ${HOME_HEADLINE}`,
