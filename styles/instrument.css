@@ -2286,6 +2286,19 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   color: var(--ink);
 }
 
+/* /check: the size of the 7-day index, and the note when a list is cut. */
+.ins-idx-size {
+  margin: -8px 0 14px;
+  color: var(--ink-3);
+}
+
+.ins-trunc {
+  padding: 8px 12px;
+  border-left: 3px solid var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
+}
+
 .ins-gap {
   margin-top: 24px;
 }

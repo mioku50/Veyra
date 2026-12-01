@@ -56,7 +56,14 @@ import {
   verdictSentences,
 } from "../components/instrument/plain-language.ts";
 import { HOME_LEDE } from "../lib/home-metadata.ts";
-import { payeeDataLine, readStateView } from "../components/instrument/state-view.ts";
+import {
+  countText,
+  latestCheckLabel,
+  listTruncatedNote,
+  payeeDataLine,
+  readIndexView,
+  readStateView,
+} from "../components/instrument/state-view.ts";
 import {
   PREFLIGHT_MEANING_SENTENCE,
   PUBLISHED_NOT_REPORTED_REASONS,
@@ -938,14 +945,19 @@ for (const source of [checkerSource, liveVerdictSource]) {
   assert(!/behavior: "smooth"/.test(source), "no unconditional smooth scroll");
 }
 
-// /check: a labelled method select that round-trips ?method= (ux#6), a scroll hint, and no claim of filtering.
+// /check: a labelled method select that round-trips ?method= (ux#6) and is applied by the index query
+// (regressions#3), a scroll hint, and a claim of filtering only when the query takes the method.
 const indexPage = read(`${GROUP}/check/page.tsx`);
 assert(/<label className="ins-f ins-search-method">\s*<span className="ins-label">Method<\/span>/.test(indexPage), "the method select is labelled");
 assert(/<select name="method" defaultValue=\{method\}>\s*<option value="">All<\/option>\s*<option value="GET">GET<\/option>\s*<option value="POST">POST<\/option>/.test(indexPage));
 assert(indexPage.includes("pageHref(term, page - 1, method)") && indexPage.includes("pageHref(term, page + 1, method)"),
   "the page links keep the method");
-assert(!/filtered by method|filter(ed|s)? (to|by) (GET|POST)|only (GET|POST) listings/i.test(indexPage.replace(/\/\/.*$/gm, "")),
-  "the page does not claim to filter by method before the index query takes it");
+const indexQueryTakesMethod = indexPage.includes("listArcOfferIndex(page, term, { method: method || null })");
+const indexClaimsMethod = /filtered by method|filter(ed|s)? (to|by) (GET|POST)|only (GET|POST) listings|\$\{method\} only|\$\{method\} listings/i
+  .test(indexPage.replace(/\/\/.*$/gm, ""));
+assert(indexQueryTakesMethod, "the method filter is applied server-side, through listArcOfferIndex's method option");
+assert(!indexClaimsMethod || indexQueryTakesMethod, "the page claims a method filter only when the index query takes the method");
+assert(indexClaimsMethod, "with the filter applied, the list says which method it holds");
 assert(indexPage.includes('className="ins-label ins-scroll-hint" aria-hidden="true"'), "a scroll hint above the table");
 assert(/display: block/.test(css.slice(css.indexOf("@media (max-width: 759px) {\n  .ins-scroll-hint"))), "the hint shows below 760px");
 
@@ -965,3 +977,42 @@ for (const file of [...filesUnder("app"), ...filesUnder("components")].filter((p
 }
 
 console.log("[instrument-ui-test] passed: guard 0.2.0 copy, no request counts, payee wording by source, computed-only data line, outline, hero order, faceplate focus ring, 44px targets, empty URL field, reduced motion, /check method select, 404 search, safety requests");
+
+/* ── Integration with the final safety branch: the /check index ── */
+
+// /check reads the index's latestCheck; "—" only when there is no check, and a failed read is said as such.
+assert(indexPage.includes("item.latestCheck") && !indexPage.includes("readLatestCheck"), "the Last result column reads latestCheck");
+assert(indexPage.includes("latestCheckLabel(latest, index.latestChecksRead)"), "the cell knows when the checks were not read");
+const checkFacts = { drift: [] as string[], arcChallenge: true, httpStatus: 402, errorCategory: "none" };
+assert.equal(latestCheckLabel(null, true), "—", "no check: a dash");
+assert.equal(latestCheckLabel(null, false), "not read", "a failed read is not shown as 'no check'");
+assert.equal(latestCheckLabel(checkFacts, false), "not read");
+assert.equal(latestCheckLabel(checkFacts, true), "Arc USDC 402 seen");
+assert.equal(latestCheckLabel({ ...checkFacts, drift: ["price_changed", "payto_changed"] }, true), "differs: price changed, payto changed");
+assert.equal(latestCheckLabel({ ...checkFacts, arcChallenge: false }, true), "402, no Arc USDC");
+assert.equal(latestCheckLabel({ ...checkFacts, arcChallenge: false, httpStatus: 503 }, true), "HTTP 503");
+assert.equal(latestCheckLabel({ ...checkFacts, arcChallenge: false, httpStatus: null, errorCategory: "timeout" }, true), "timed out");
+assert.equal(latestCheckLabel({ ...checkFacts, arcChallenge: false, httpStatus: null, errorCategory: "network" }, true), "unreachable");
+assert(!latestCheckLabel(checkFacts, true).includes("—"));
+assert(indexPage.includes("The latest checks could not be read right now"), "a failed check read is announced above the table");
+
+// The "List truncated" note: the 7-day read at its row cap, or page links at their end.
+assert.equal(listTruncatedNote({ readCapped: false, pagesEnd: false, rowCap: 25_000, lastPage: 999 }), null);
+assert.equal(listTruncatedNote({ readCapped: true, pagesEnd: false, rowCap: 25_000, lastPage: 999 }),
+  "The 7-day index holds more listings than one read takes (25,000 rows), so the totals above are lower bounds. "
+  + "Search by host or path, or pick a method, to narrow the list.");
+assert.equal(listTruncatedNote({ readCapped: false, pagesEnd: true, rowCap: 25_000, lastPage: 999 }),
+  "Page links stop at page 999. Search by host or path, or pick a method, to narrow the list.");
+assert(indexPage.includes("<b>List truncated.</b> {truncatedNote}") && indexPage.includes("readCapped: sizeTruncated"),
+  "the note is shown when the summary says truncated");
+assert(indexPage.includes("countText(size.listings, sizeTruncated)"), "the index size is a lower bound when truncated");
+
+// Counts said as lower bounds when the 7-day read stopped at its row cap.
+assert.equal(countText(25_000, true), "at least 25,000");
+assert.equal(countText(4955, false), "4,955");
+const capped = readIndexView({ listings: 25_000, hosts: 900, checks7d: 25_000, arcChallengeChecks7d: 20_000, arcChallengeRate7d: 0.8,
+  asOf: "2026-12-01T06:00:00.000Z", checkedEndpoints7d: 12_000, checkedHosts7d: 800, truncated: true });
+assert.equal(capped?.truncated, true);
+assert.equal(readIndexView({ listings: 1 })?.truncated, null, "an older summary does not say");
+
+console.log("[instrument-ui-test] passed: /check on the safety index data (method applied by the query, latestCheck cell and a failed read, list truncated note, lower-bound counts)");

@@ -208,6 +208,9 @@ export type IndexView = {
   /** Sample coverage; null when the summary does not report it. */
   checkedEndpoints7d: number | null;
   checkedHosts7d: number | null;
+  /** True when a window read stopped at the row cap: every count is then a
+   *  lower bound. Null when the summary does not say. */
+  truncated: boolean | null;
 };
 
 export function readIndexView(summary: unknown): IndexView | null {
@@ -221,7 +224,14 @@ export function readIndexView(summary: unknown): IndexView | null {
     asOf: iso(summary.asOf),
     checkedEndpoints7d: num(summary.checkedEndpoints7d),
     checkedHosts7d: num(summary.checkedHosts7d),
+    truncated: typeof summary.truncated === "boolean" ? summary.truncated : null,
   };
+}
+
+/** A count, said as a lower bound ("at least 25,000") when the read that
+ *  produced it stopped at the row cap. */
+export function countText(value: number, lowerBound: boolean): string {
+  return lowerBound ? `at least ${formatInt(value)}` : formatInt(value);
 }
 
 /** "1,368 checks covering 1,003 of 4,955 listings (20.2%)", or "coverage not reported". */
@@ -231,4 +241,43 @@ export function coverageLine(index: IndexView): string {
     return "coverage not reported";
   }
   return `${formatInt(checks7d)} checks covering ${formatInt(checkedEndpoints7d)} of ${formatInt(listings)} listings (${formatShare(checkedEndpoints7d / listings)})`;
+}
+
+/** The fields of an index listing's latest check that its "Last result" cell reads. */
+export type LatestCheckFacts = {
+  drift: readonly string[];
+  arcChallenge: boolean;
+  httpStatus: number | null;
+  errorCategory: string | null;
+};
+
+/**
+ * The "Last result" cell of the index: what the listing's latest unpaid check
+ * saw. "—" only when there is no check; when the checks could not be read the
+ * cell says so, because an empty cell would read as "never checked".
+ */
+export function latestCheckLabel(check: LatestCheckFacts | null, checksRead: boolean): string {
+  if (!checksRead) return "not read";
+  if (!check) return "—";
+  if (check.drift.length > 0) return `differs: ${check.drift.map((code) => code.replaceAll("_", " ")).join(", ")}`;
+  if (check.arcChallenge) return "Arc USDC 402 seen";
+  if (check.httpStatus === 402) return "402, no Arc USDC";
+  if (check.httpStatus !== null) return `HTTP ${check.httpStatus}`;
+  return check.errorCategory === "timeout" ? "timed out" : "unreachable";
+}
+
+/**
+ * The index list's "List truncated" note, or null. Two things can cut it
+ * short: the 7-day read behind the totals stops at its row cap (the totals
+ * are then lower bounds), and the page links stop at the last page number.
+ */
+export function listTruncatedNote(input: { readCapped: boolean; pagesEnd: boolean; rowCap: number; lastPage: number }): string | null {
+  if (!input.readCapped && !input.pagesEnd) return null;
+  const parts: string[] = [];
+  if (input.readCapped) {
+    parts.push(`The 7-day index holds more listings than one read takes (${formatInt(input.rowCap)} rows), so the totals above are lower bounds.`);
+  }
+  if (input.pagesEnd) parts.push(`Page links stop at page ${input.lastPage}.`);
+  parts.push("Search by host or path, or pick a method, to narrow the list.");
+  return parts.join(" ");
 }

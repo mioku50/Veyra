@@ -81,8 +81,11 @@ const fixture = createHttpServer((request, response) => {
   let data: unknown[] = includesReceiptRow ? [receiptRow] : [];
   const requestedKey = url.searchParams.get("resource_key");
   const trailingSlash = requestedKey === "eq." + trailingSlashKey;
+  // The index list's method filter, as PostgREST applies it: the fixture listing is a POST.
+  const requestedMethod = url.searchParams.get("method");
   if (url.pathname === "/rest/v1/arc_offer_index"
-    && (!requestedKey || requestedKey === "eq." + resourceKey || trailingSlash)) {
+    && (!requestedKey || requestedKey === "eq." + resourceKey || trailingSlash)
+    && (!requestedMethod || requestedMethod === "eq.POST")) {
     data = [{
       resource_key: trailingSlash ? trailingSlashKey : resourceKey,
       resource: trailingSlash ? resource + "/" : resource,
@@ -329,7 +332,20 @@ try {
   assert.match(stateOgRes.headers.get("content-type") ?? "", /^image\/png/);
   const index = await fetch(baseUrl + "/check?q=paid.example");
   assert.equal(index.status, 200);
-  assert((await index.text()).includes("/check/" + resourceKey));
+  const indexHtml = await index.text();
+  assert(indexHtml.includes("/check/" + resourceKey));
+  // The Last result column reads the listing's latest check.
+  assert(indexHtml.includes("differs: price changed"), "the index shows the latest check's result");
+  // The method filter is applied by the index query, not only kept in the URL.
+  const postOnly = await fetch(baseUrl + "/check?method=POST");
+  assert.equal(postOnly.status, 200);
+  const postOnlyHtml = await postOnly.text();
+  assert(postOnlyHtml.includes("/check/" + resourceKey) && postOnlyHtml.includes("POST only"), "?method=POST lists the POST listing");
+  const getOnly = await fetch(baseUrl + "/check?method=GET");
+  assert.equal(getOnly.status, 200);
+  const getOnlyHtml = await getOnly.text();
+  assert(!getOnlyHtml.includes("/check/" + resourceKey), "?method=GET leaves the POST listing out");
+  assert(getOnlyHtml.includes("No indexed GET endpoints matched your search."));
   const offer = await fetch(baseUrl + "/check/" + resourceKey);
   assert.equal(offer.status, 200);
   const detail = await offer.text();

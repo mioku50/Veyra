@@ -25,8 +25,8 @@
    - the check form: empty by default, a placeholder in the hint colour, an
      empty submit that offers the example without running it, an Auto label
      that fits a phone, and a result scroll that honours reduced motion;
-   - /check: the labelled method select round-trips ?method=, and the table
-     says it scrolls on a phone;
+   - /check: the labelled method select round-trips ?method= and the list
+     holds only that method, and the table says it scrolls on a phone;
    - the listing 404 offers the index search. */
 
 import assert from "node:assert/strict";
@@ -496,7 +496,8 @@ try {
     summary.push(`/ with ${reducedMotion}: empty field, hint-coloured placeholder, empty submit offers the example without a request, live readout under "Your readout", scroll ${behaviors.at(-1)}`);
   }
 
-  /* /check: the method select round-trips, and the table says it scrolls. */
+  /* /check: the method select round-trips and filters, and the table says it scrolls. */
+  let filteredRows = 0;
   for (const viewport of WIDTHS) {
     const { context, page, requests } = await open(browser, { ...viewport, scheme: "light" });
     await load(page, "/check?method=GET");
@@ -506,6 +507,10 @@ try {
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await page.waitForURL((target) => target.pathname === "/check" && target.searchParams.get("method") === "GET");
     assert.equal(await page.getByRole("combobox", { name: "Method", exact: true }).inputValue(), "GET", "the choice survives a search");
+    // The index query applies the method: a GET list holds GET listings only.
+    const rowMethods = (await page.locator(".ins-idx-table tbody tr td:nth-child(2)").allTextContents()).map((text) => text.trim());
+    assert(rowMethods.every((value) => value === "GET"), `?method=GET lists only GET rows, got ${[...new Set(rowMethods)].join(", ")}`);
+    filteredRows = Math.max(filteredRows, rowMethods.length);
     for (const href of await page.locator('nav[aria-label="Endpoint pages"] a').evaluateAll((links) => links.map((link) => link.getAttribute("href")))) {
       assert(href && new URL(href, BASE).searchParams.get("method") === "GET", `page link ${href} keeps the method`);
     }
@@ -525,7 +530,7 @@ try {
     assert.deepEqual(requests.blocked, []);
     await context.close();
   }
-  summary.push("/check: Method (All, GET, POST) round-trips ?method= through search and page links; 'scrolls →' only below 760px");
+  summary.push(`/check: Method (All, GET, POST) round-trips ?method= through search and page links and filters the list (${filteredRows} GET rows, no other method); 'scrolls →' only below 760px`);
 
   /* The listing 404 points to the index search. */
   {

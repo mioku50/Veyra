@@ -4,7 +4,9 @@ import Link from "next/link";
 import { formatUnits } from "viem";
 import { formatUtcMinute } from "@/components/instrument/format";
 import { SectionHeader } from "@/components/instrument/section-header";
-import { listArcOfferIndex } from "@/lib/discovery/arc-offer-index";
+import { countText, latestCheckLabel, listTruncatedNote, readIndexView } from "@/components/instrument/state-view";
+import { ARC_INDEX_WINDOW_ROW_CAP, listArcOfferIndex } from "@/lib/discovery/arc-offer-index";
+import { getCachedArcOfferIndexSummary } from "@/lib/discovery/arc-offer-summary-cache";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
 import { SITE_OPEN_GRAPH_IMAGE } from "@/lib/home-metadata";
 import { ARC_OPENAPI_PATH } from "@/lib/x402/trust-api/arc-mainnet";
@@ -38,31 +40,8 @@ function pageHref(term: string, page: number, method: MethodFilter) {
   return params.size ? `/check?${params}` : "/check";
 }
 
-type LatestCheck = { checkedAt: string | null; arcChallenge: boolean | null; httpStatus: number | null; drift: string[] };
-
-/** The index may carry the latest unpaid check per listing. It is read
- *  defensively: absent on older servers, and then the cell shows "—". */
-function readLatestCheck(item: unknown): LatestCheck | null {
-  if (typeof item !== "object" || item === null) return null;
-  const raw = (item as { latestCheck?: unknown }).latestCheck;
-  if (typeof raw !== "object" || raw === null) return null;
-  const value = raw as Record<string, unknown>;
-  return {
-    checkedAt: typeof value.checkedAt === "string" ? value.checkedAt : null,
-    arcChallenge: typeof value.arcChallenge === "boolean" ? value.arcChallenge : null,
-    httpStatus: typeof value.httpStatus === "number" ? value.httpStatus : null,
-    drift: Array.isArray(value.drift) ? value.drift.filter((code): code is string => typeof code === "string") : [],
-  };
-}
-
-function lastResult(check: LatestCheck | null): string {
-  if (!check) return "—";
-  if (check.drift.length > 0) return `differs: ${check.drift.join(", ")}`;
-  if (check.arcChallenge) return "Arc USDC 402 seen";
-  if (check.httpStatus === 402) return "402, no Arc USDC";
-  if (check.httpStatus !== null) return `HTTP ${check.httpStatus}`;
-  return "unreachable";
-}
+/** The highest page the page links reach (?page= takes up to three digits). */
+const LAST_PAGE = 999;
 
 function listedPrice(amount: string) {
   try {
@@ -88,12 +67,24 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
   const term = candidate.replace(/[^a-zA-Z0-9.:/ -]/g, "");
   const page = typeof search.page === "string" && /^\d{1,3}$/.test(search.page)
     ? Math.max(1, Number(search.page)) : 1;
-  // The method choice round-trips through the URL and the page links. The
-  // index query does not take it yet (lib/discovery/arc-offer-index.ts gains
-  // the option on the safety track; the integration step passes it through),
-  // so nothing on this page may say the list is filtered by method.
+  // The method choice round-trips through the URL and the page links, and the
+  // index query applies it, so a GET or POST list holds only those listings.
   const method = readMethod(search.method);
-  const index = await listArcOfferIndex(page, term);
+  const [index, summary] = await Promise.all([
+    listArcOfferIndex(page, term, { method: method || null }),
+    getCachedArcOfferIndexSummary(),
+  ]);
+  // The size of the whole 7-day index, from the summary the status strip reads.
+  const size = readIndexView(summary);
+  const asOf = formatUtcMinute(size?.asOf);
+  const sizeTruncated = size?.truncated === true;
+  const truncatedNote = listTruncatedNote({
+    readCapped: sizeTruncated,
+    pagesEnd: Boolean(index?.more) && page >= LAST_PAGE,
+    rowCap: ARC_INDEX_WINDOW_ROW_CAP,
+    lastPage: LAST_PAGE,
+  });
+  const listName = method ? `${method} listings` : "Listings";
 
   return (
     <main className="ins-wrap ins-checkidx">
@@ -110,9 +101,16 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
         <SectionHeader
           n="01"
           id="index-table-heading"
-          title={term ? <>Listings matching &ldquo;{term}&rdquo;</> : "Listings"}
-          meta={<>page {page} · listed in the last 7 days</>}
+          title={term ? <>{listName} matching &ldquo;{term}&rdquo;</> : listName}
+          meta={<>page {page} · {method ? `${method} only` : "GET and POST"} · listed in the last 7 days</>}
         />
+        {size && size.listings !== null ? (
+          <p className="ins-label ins-idx-size" data-testid="index-size">
+            7-day index · {countText(size.listings, sizeTruncated)} listings
+            {size.hosts !== null ? <> · {countText(size.hosts, sizeTruncated)} hosts</> : null}
+            {asOf ? <> · as of {asOf}</> : null}
+          </p>
+        ) : null}
         <form method="get" action="/check" role="search" className="ins-panel ins-search">
           <label className="ins-f ins-f-url">
             <span className="ins-label">Search by host or path</span>
@@ -144,10 +142,18 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
           </p>
         ) : !index.items.length ? (
           <p role="status" className="ins-fine">
-            {term ? "No indexed endpoints matched your search." : "There are no endpoints on this page yet."}
+            {term || method
+              ? `No indexed ${method ? `${method} ` : ""}endpoints matched your search.`
+              : "There are no endpoints on this page yet."}
           </p>
         ) : (
           <>
+            {!index.latestChecksRead ? (
+              <p role="status" className="ins-fine">
+                The latest checks could not be read right now, so the last result is not shown. That says nothing
+                about any endpoint.
+              </p>
+            ) : null}
             {/* On a phone the last columns sit off-screen inside the region. */}
             <p className="ins-label ins-scroll-hint" aria-hidden="true">
               scrolls →
@@ -165,7 +171,7 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
                 </thead>
                 <tbody>
                   {index.items.map((item) => {
-                    const latest = readLatestCheck(item);
+                    const latest = item.latestCheck;
                     const lastChecked = formatUtcMinute(latest?.checkedAt ?? item.last_checked_at ?? null);
                     return (
                       <tr key={item.resource_key}>
@@ -178,7 +184,7 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
                         <td>{item.method}</td>
                         <td className="ins-num">{listedPrice(item.listed_amount)}</td>
                         <td>{lastChecked ?? "awaiting first check"}</td>
-                        <td>{lastResult(latest)}</td>
+                        <td>{latestCheckLabel(latest, index.latestChecksRead)}</td>
                       </tr>
                     );
                   })}
@@ -195,13 +201,18 @@ export default async function ArcOfferIndex({ searchParams }: { searchParams: Se
                 ← Previous page
               </Link>
             )}
-            {index?.more && page < 999 && (
+            {index?.more && page < LAST_PAGE && (
               <Link href={pageHref(term, page + 1, method)} className="ins-link ins-tap">
                 Next page →
               </Link>
             )}
           </nav>
         )}
+        {truncatedNote ? (
+          <p className="ins-fine ins-trunc" role="note" data-testid="list-truncated">
+            <b>List truncated.</b> {truncatedNote}
+          </p>
+        ) : null}
         <p className="ins-fine">
           Listings come from public x402 catalogues. A listing is not an
           endorsement; the checks test the payment challenge only, not delivery after payment.{" "}
