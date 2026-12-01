@@ -22,7 +22,9 @@ import {
 import {
   GUARD_INSTALL,
   GUARD_MIN_VERSION,
+  GUARD_NOT_PUBLISHED_NOTE,
   GUARD_OLD_VERSION_WARNING,
+  GUARD_PUBLISHED,
   INTEGRATION_SNIPPETS,
   SNIPPET_ORIGIN,
 } from "../components/instrument/integration-snippets.ts";
@@ -1114,8 +1116,29 @@ assert(/\{CONTRACT_BLOCKING_CODES\.length\} conditions today/.test(developersPag
 
 // The footer and the npm tab name the guard release with the filtered 402.
 assert(footer.includes("veyra-trust-guard ${GUARD_MIN_VERSION} or later on npm"), "the footer names the guard version");
-assert.equal(npmSnippet.eyebrow, "npm · veyra-trust-guard 0.2.0 or later");
 assert(npmSnippet.note?.includes("in the header and in the body"), "the npm tab says both channels are filtered");
+
+// Whether that release is on npm comes from one flag, and every place that
+// offers the guard says the same (round-2 copy). npm serves only 0.0.0-stage
+// and 0.1.0 until the owner publishes it; llms.txt keeps its own flag, which
+// must agree with this one.
+const llmsRoute = read("app/llms.txt/route.ts");
+assert.equal(/const GUARD_0_2_0_ON_NPM = (true|false);/.exec(llmsRoute)?.[1], String(GUARD_PUBLISHED),
+  "llms.txt and the site agree on whether the guard is on npm");
+assert(footer.includes("GUARD_PUBLISHED") && developersPage.includes("GUARD_PUBLISHED"), "the footer and /developers follow the flag");
+if (GUARD_PUBLISHED) {
+  assert.equal(npmSnippet.eyebrow, `npm · veyra-trust-guard ${GUARD_MIN_VERSION} or later`);
+  assert(!npmSnippet.note?.includes(GUARD_NOT_PUBLISHED_NOTE));
+} else {
+  assert.equal(GUARD_NOT_PUBLISHED_NOTE, "0.2.0 is not on npm yet, so this pinned install fails until it is published.");
+  assert.equal(npmSnippet.eyebrow, "npm · veyra-trust-guard 0.2.0 · not on npm yet", "the npm tab says the release is not out");
+  assert(npmSnippet.note?.endsWith(GUARD_NOT_PUBLISHED_NOTE), "the npm tab says why its pinned install fails");
+  assert(footer.includes("not published yet; do not install 0.1.0"), "the footer link says the release is not out");
+  assert(developersPage.includes("is not on npm yet. Until {GUARD_MIN_VERSION} is on npm that install fails"),
+    "/developers says the pinned install fails until the release is out");
+  assert(llmsRoute.includes("0.2.0 is not on npm yet, so that install fails until it is published."),
+    "llms.txt says the pinned install fails until the release is out");
+}
 // The package the site points to is that release or later, and the README installs the same pin.
 const guardPackage = JSON.parse(read("sdk/x402-guard/package.json")) as { name: string; version: string };
 assert.equal(guardPackage.name, "veyra-trust-guard");

@@ -5,6 +5,7 @@ import { CodeBlock } from "@/components/instrument/code-block";
 import {
   GUARD_INSTALL,
   GUARD_MIN_VERSION,
+  GUARD_PUBLISHED,
   INTEGRATION_SNIPPETS,
   MCP_URL,
   VERDICT_URL,
@@ -120,7 +121,7 @@ export default function DevelopersPage() {
           n="02"
           id="dev-npm-heading"
           title="npm guard · veyra-trust-guard"
-          meta={`version ${GUARD_MIN_VERSION} or later · your client still signs`}
+          meta={`version ${GUARD_MIN_VERSION}${GUARD_PUBLISHED ? " or later" : " · not on npm yet"} · your client still signs`}
         />
         <div className="ins-dev-grid">
           <div className="ins-prose">
@@ -130,8 +131,14 @@ export default function DevelopersPage() {
             </p>
             <p className="ins-version-note" role="note">
               <span className="ins-label">Version</span>
-              Install it pinned: <code>{GUARD_INSTALL}</code>. Until {GUARD_MIN_VERSION} is on npm that install fails
-              rather than resolve an older release. Do not use 0.1.0 (or 0.0.0-stage): it returns the seller&rsquo;s
+              Install it pinned: <code>{GUARD_INSTALL}</code>.{" "}
+              {GUARD_PUBLISHED ? null : (
+                <>
+                  {GUARD_MIN_VERSION} is not on npm yet. Until {GUARD_MIN_VERSION} is on npm that install fails rather
+                  than resolve an older release.{" "}
+                </>
+              )}
+              Do not use 0.1.0 (or 0.0.0-stage): it returns the seller&rsquo;s
               402 unfiltered and treats refusals as &ldquo;Veyra unavailable&rdquo;, so with{" "}
               <code>onVeyraUnavailable: &quot;allow&quot;</code> a refusal lets the seller&rsquo;s raw 402 through.
             </p>

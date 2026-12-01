@@ -41,6 +41,17 @@ export const VERDICT_URL = `${SNIPPET_ORIGIN}/api/x402/v1/verdict`;
  */
 export const GUARD_MIN_VERSION = "0.2.0";
 export const GUARD_INSTALL = `npm install veyra-trust-guard@^${GUARD_MIN_VERSION}`;
+
+/**
+ * Whether GUARD_MIN_VERSION is on npm. Until the owner publishes it, npm
+ * serves only 0.0.0-stage and 0.1.0, so every place that offers the guard
+ * says the pinned install fails until then. app/llms.txt/route.ts keeps the
+ * same flag (GUARD_0_2_0_ON_NPM); the instrument tests check that they agree.
+ * Set both to true in the change that follows the publish.
+ */
+export const GUARD_PUBLISHED = false;
+export const GUARD_NOT_PUBLISHED_NOTE =
+  `${GUARD_MIN_VERSION} is not on npm yet, so this pinned install fails until it is published.`;
 export const GUARD_OLD_VERSION_WARNING =
   "Do not use 0.1.0: it returns the seller’s 402 unfiltered and treats refusals as “Veyra unavailable”.";
 
@@ -57,10 +68,13 @@ export const INTEGRATION_SNIPPETS: readonly IntegrationSnippet[] = [
   {
     id: "npm",
     tab: "npm guard",
-    eyebrow: `npm · veyra-trust-guard ${GUARD_MIN_VERSION} or later`,
+    eyebrow: GUARD_PUBLISHED
+      ? `npm · veyra-trust-guard ${GUARD_MIN_VERSION} or later`
+      : `npm · veyra-trust-guard ${GUARD_MIN_VERSION} · not on npm yet`,
     title: "Stop on a block before signing",
     body: "Wraps fetch. On an HTTP 402 it asks Veyra first and throws VeyraBlockedError before your x402 client signs when the preflight blocks or refuses, or when Veyra cannot be reached (the default).",
-    note: `From version ${GUARD_MIN_VERSION}, on a pass it hands your client a 402 that holds only the accept the preflight evaluated, in the header and in the body. ${GUARD_OLD_VERSION_WARNING}`,
+    note: `From version ${GUARD_MIN_VERSION}, on a pass it hands your client a 402 that holds only the accept the preflight evaluated, in the header and in the body. ${GUARD_OLD_VERSION_WARNING}${
+      GUARD_PUBLISHED ? "" : ` ${GUARD_NOT_PUBLISHED_NOTE}`}`,
     language: "typescript",
     code: [
       `// ${GUARD_INSTALL}`,
