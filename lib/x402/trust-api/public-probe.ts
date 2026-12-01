@@ -235,6 +235,81 @@ export function arcOffersIn(
   return offers;
 }
 
+/** What the version and selection checks need of the accept that was evaluated. Addresses lowercased. */
+export type EvaluatedOffer = { scheme: string; network: string; asset: string; payTo: string; amountAtomic: string };
+
+/** The first accept a client would sign in the challenge it reads, when that is not the evaluated offer. */
+export type OtherAcceptFirst = { network: string | null; payTo: string | null; amountAtomic: string | null };
+
+/**
+ * The challenge an x402 client reads in a 402, as @x402/core 2.6.0 reads it,
+ * and what that means for the evaluated Arc offer:
+ *
+ * - It reads the PAYMENT-REQUIRED header when there is one, and otherwise the
+ *   body. Its x402Version decides how it signs, compared with ===. x402 v1
+ *   names networks, and no v1 name is Arc mainnet (@x402/evm's
+ *   EVM_NETWORK_CHAIN_ID_MAP), so no x402 v1 client can sign the Arc accept,
+ *   only another network's accept beside it. A challenge whose x402Version is
+ *   not the number 2 therefore never passes (versionProblem).
+ * - In an x402 v2 challenge, a client registered for every eip155 network
+ *   (registerExactEvmScheme's default) signs the first accept whose network
+ *   a JavaScript RegExp reads as "eip155:..." and whose scheme is "exact"
+ *   (firstSelected). When that is not the evaluated offer, a pass says so in
+ *   a note: only a client restricted to eip155:5042, or veyra-trust-guard,
+ *   pays the evaluated offer then.
+ *
+ * Null when the channel the client reads is missing or cannot be read: the
+ * offer census already blocks on a channel it cannot read.
+ */
+export function clientChallenge(channels: ChallengeChannels | null | undefined): {
+  versionProblem: string | null;
+  firstSelected: Record<string, unknown> | null;
+} | null {
+  if (!channels) return null;
+  const fromHeader = channels.header !== null;
+  const channel = channels.header ?? channels.body;
+  if (!channel || channel.unreadable) return null;
+  const where = fromHeader
+    ? "The PAYMENT-REQUIRED header"
+    : "The body, which an x402 client reads when there is no PAYMENT-REQUIRED header,";
+  const version = channel.writtenVersion ?? null;
+  const versionProblem = version === 2
+    ? null
+    : version === 1
+      ? `${where} is an x402 v1 challenge (x402Version 1). x402 v1 has no network name for Arc mainnet, so an x402 v1 client cannot sign its Arc accept, only another network's accept, which was not evaluated.`
+      : `${where} does not declare x402Version 2 as a number, so no x402 v2 client signs its Arc accept as evaluated.`;
+  /* The stock selector filters every accept by network first, with a RegExp
+     test that coerces the value: one that throws stops the client signing
+     anything at all. */
+  const texts = channel.accepts.map((raw) => clientReadText(raw.network));
+  if (texts.some((text) => text === null)) return { versionProblem, firstSelected: null };
+  const index = channel.accepts.findIndex((raw, at) => /^eip155:.*$/.test(texts[at] ?? "") && raw.scheme === "exact");
+  return { versionProblem, firstSelected: index >= 0 ? channel.accepts[index] : null };
+}
+
+/** Whether an accept is the evaluated offer itself: same scheme, network, asset, payee and amount as a v2 client signs it. */
+export function isEvaluatedOffer(raw: Record<string, unknown>, offer: EvaluatedOffer): boolean {
+  const text = (value: unknown) => typeof value === "string" ? value.trim().toLowerCase() : "";
+  const amount = readAcceptAmount(raw, 2);
+  return raw.scheme === offer.scheme
+    && (clientReadText(raw.network) ?? "").trim().toLowerCase() === offer.network
+    && text(raw.asset) === offer.asset
+    && text(raw.payTo) === offer.payTo
+    && amount.readable && amount.decimal && amount.atomic === offer.amountAtomic;
+}
+
+/** An accept described by what it shows in the shape it claims: seller text of any other shape is not repeated. */
+export function describeOtherAccept(raw: Record<string, unknown>): OtherAcceptFirst {
+  const network = (clientReadText(raw.network) ?? "").trim().toLowerCase();
+  const payTo = typeof raw.payTo === "string" ? raw.payTo.trim().toLowerCase() : "";
+  const amount = readAcceptAmount(raw, 2);
+  return {
+    network: /^eip155:\d{1,12}$/.test(network) ? network : null,
+    payTo: /^0x[0-9a-f]{40}$/.test(payTo) ? payTo : null,
+    amountAtomic: amount.readable && amount.decimal && amount.atomic.length <= 40 ? amount.atomic : null,
+  };
+}
+
 export async function readPublicArcChallenge(input: {
   /** The normalized resource: its catalogue method is looked up by it. */
   resource: string;
@@ -250,6 +325,8 @@ export async function readPublicArcChallenge(input: {
   docsUrl: string | null;
   /** Every Arc mainnet accept in the 402 that was read, header and body alike (see arcOffersIn). */
   arcOffers: ArcOfferInput[];
+  /** Both challenge channels of that 402, as read (see clientChallenge). */
+  channels: ChallengeChannels | null;
 }> {
   const target = input.target ?? input.resource;
   if (!input.resource.startsWith("https://") || !target.startsWith("https://")) {
@@ -283,7 +360,7 @@ export async function readPublicArcChallenge(input: {
     offeredNetworks.push(...challenge.accepts.map((accept) => accept.network));
     const accept = selectBaselineAccept(challenge.accepts.filter(isScorableArcOffer));
     if (accept) {
-      return { method, accept, docsUrl: challenge.docsUrl, arcOffers: arcOffersIn(challenge.channels) };
+      return { method, accept, docsUrl: challenge.docsUrl, arcOffers: arcOffersIn(challenge.channels), channels: challenge.channels };
     }
     unscored.push(...arcOffersIn(challenge.channels, { unreadableChannels: false }));
   }

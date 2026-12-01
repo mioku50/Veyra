@@ -32,6 +32,7 @@ export const PUBLISHED_PREFLIGHT_NOTE_CODES = [
   "no_saved_check",
   "reference_unavailable",
   "price_not_quoted",
+  "offer_not_first",
 ] as const;
 
 export const PUBLISHED_NOT_REPORTED_REASONS = [
@@ -97,7 +98,7 @@ export const PREFLIGHT_CHECK_SCHEMA = {
 
 export const PREFLIGHT_OFFER_SCHEMA = {
   type: ["object", "null"],
-  description: "The exact Arc mainnet USDC accept that was evaluated, with lowercase addresses. Pay only this accept. Null on refusals.",
+  description: "The exact Arc mainnet USDC accept that was evaluated, with lowercase addresses. Pay only this accept, from an x402 v2 client restricted to eip155:5042 or through veyra-trust-guard. Null on refusals.",
   properties: {
     scheme: { type: "string" },
     network: { type: "string" },

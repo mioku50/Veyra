@@ -206,6 +206,11 @@ export function challengeVersion(challenge: unknown): number | null {
 /** One place a 402 carries its challenge. */
 export type ChallengeChannel = {
   x402Version: number | null;
+  /**
+   * x402Version only when it is written as a JSON number, as an @x402/core
+   * client compares it (===): "2" written as text is not version 2 to it.
+   */
+  writtenVersion?: number | null;
   /** Every object listed under `accepts` or `paymentRequirements`; empty when it lists none. */
   accepts: Array<Record<string, unknown>>;
   /** Set when the channel is there but cannot be read as a challenge. */
@@ -221,18 +226,21 @@ export type ChallengeChannels = {
 
 function channelOf(challenge: unknown, label: string): ChallengeChannel {
   const value = asObject(challenge);
-  if (!value) return { x402Version: null, accepts: [], unreadable: `the ${label} is not an x402 challenge` };
+  if (!value) return { x402Version: null, writtenVersion: null, accepts: [], unreadable: `the ${label} is not an x402 challenge` };
+  const writtenVersion = typeof value.x402Version === "number" ? value.x402Version : null;
   const lists = [value.accepts, value.paymentRequirements];
   /* An object a lenient client could still index into as if it were the list. */
   if (lists.some((list) => list !== null && typeof list === "object" && !Array.isArray(list))) {
     return {
       x402Version: challengeVersion(value),
+      writtenVersion,
       accepts: [],
       unreadable: `the ${label} lists its accepts as an object instead of an array`,
     };
   }
   return {
     x402Version: challengeVersion(value),
+    writtenVersion,
     accepts: lists.flatMap((list) => Array.isArray(list) ? list : [])
       .filter((item): item is Record<string, unknown> => asObject(item) !== null),
   };

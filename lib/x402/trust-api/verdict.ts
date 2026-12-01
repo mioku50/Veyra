@@ -14,7 +14,14 @@ import {
   type PreflightRefState,
   type VerdictPreflight,
 } from "./preflight.ts";
-import { arcOffersIn, readPublicArcChallenge, scorableArcOffers } from "./public-probe.ts";
+import {
+  arcOffersIn,
+  clientChallenge,
+  describeOtherAccept,
+  isEvaluatedOffer,
+  readPublicArcChallenge,
+  scorableArcOffers,
+} from "./public-probe.ts";
 import { getAddress, isAddress, zeroAddress, type Hex } from "viem";
 import { BRAND } from "../../brand.ts";
 import { hashCanonical } from "../../counterparty-selection/canonical.ts";
@@ -841,6 +848,16 @@ export async function computeTrustApiVerdict(input: {
         { payTo: offer.payTo, amountAtomic: offer.amountAtomic, asset: offer.asset, scheme: offer.scheme },
       ])
     : [];
+  /* What an x402 client reads in each 402 that was read (see clientChallenge):
+     it must be an x402 v2 challenge, and a note says when the first accept a
+     client registered for every eip155 network signs there is not this offer. */
+  const clientViews = publicChallenge
+    ? await readingSeller(method, () => [clientChallenge(publicChallenge.channels), clientChallenge(probeChannels)])
+    : [];
+  const clientVersionProblem = clientViews.find((view) => view?.versionProblem)?.versionProblem ?? null;
+  const otherFirst = clientViews
+    .map((view) => view?.firstSelected ?? null)
+    .find((raw): raw is Record<string, unknown> => raw !== null && !isEvaluatedOffer(raw, offer));
   const preflight = buildVerdictPreflight({
     probe: {
       reachable: probe.reachable,
@@ -861,6 +878,8 @@ export async function computeTrustApiVerdict(input: {
     references: arcIndexReference,
     arcOffers,
     offer,
+    clientVersionProblem,
+    otherAcceptFirst: otherFirst ? describeOtherAccept(otherFirst) : null,
     scope,
     evaluatedAt: issuedAt,
     /* Only for the price note. The public verdict's own observations are never

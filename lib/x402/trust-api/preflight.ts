@@ -6,6 +6,23 @@ import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.
 /**
  * Every condition a preflight evaluates, in the fixed order `checks` uses.
  *
+ * arc_mainnet_usdc_missing (as tightened for veyra-trust-guard 0.2.0):
+ * - It trips when no Arc mainnet USDC "exact" offer with a readable payee,
+ *   amount and window could be scored, and also when the challenge an x402
+ *   client reads in a live 402 (the PAYMENT-REQUIRED header when there is
+ *   one, else the body, as @x402/core reads it) does not declare x402Version
+ *   as the number 2. x402 v1 names its networks and has no name for Arc
+ *   mainnet, so no x402 v1 client signs the Arc accept, only another
+ *   network's accept beside it, which was not evaluated. The detail says so,
+ *   meta.challenge is "not_x402_v2", and the later checks still measure the
+ *   Arc accept that was read.
+ * - Other networks in an x402 v2 challenge do not block. When the first
+ *   accept a client registered for every eip155 network signs there (the
+ *   first "exact" accept whose network reads "eip155:...") is not the
+ *   evaluated offer, the note offer_not_first names it: such a client pays
+ *   that accept, so pay only `offer`, from a client restricted to eip155:5042
+ *   or through veyra-trust-guard, which releases only `offer`.
+ *
  * multiple_arc_offers (contract v1, as tightened for veyra-trust-guard 0.2.0):
  * - An Arc offer is every accept whose network, trimmed and lowercased, is Arc
  *   mainnet: "eip155:5042", or any "eip155:<n>" whose n parses to 5042 the way
@@ -62,7 +79,8 @@ export type PreflightNoteCode =
   | "no_catalog_reference"
   | "no_saved_check"
   | "reference_unavailable"
-  | "price_not_quoted";
+  | "price_not_quoted"
+  | "offer_not_first";
 
 export type PreflightSignal = {
   code: PreflightBlockingCode | PreflightNoteCode;
@@ -165,6 +183,18 @@ export type BuildPreflightInput = {
   /** Every Arc mainnet accept seen in the live 402 reads (see PREFLIGHT_BLOCKING_CODES). */
   arcOffers?: ReadonlyArray<ArcOfferInput>;
   offer?: PreflightOffer | null;
+  /**
+   * Set when the challenge an x402 client reads (the PAYMENT-REQUIRED header,
+   * else the body) does not declare x402Version 2: no client signs its Arc
+   * accept as evaluated. Trips arc_mainnet_usdc_missing with this text; the
+   * Arc accept that was read is still measured by the later checks.
+   */
+  clientVersionProblem?: string | null;
+  /**
+   * The first accept a client registered for every eip155 network signs in
+   * that challenge, when it is not `offer`. Adds the offer_not_first note.
+   */
+  otherAcceptFirst?: { network: string | null; payTo: string | null; amountAtomic: string | null } | null;
   scope?: PreflightScope;
   evaluatedAt?: string;
   /** @deprecated Use references.catalog. */
@@ -435,6 +465,13 @@ export function buildVerdictPreflight(input: BuildPreflightInput): VerdictPrefli
       meta: { network: input.network ?? null },
     }, { measured: input.network ?? null, reference: arcReference });
     arcMissing = true;
+  } else if (input.clientVersionProblem) {
+    /* The Arc accept was read, so the checks after this one keep measuring it. */
+    sheet.trip({
+      code: "arc_mainnet_usdc_missing",
+      detail: `${DETAIL.arc_mainnet_usdc_missing} ${input.clientVersionProblem}`,
+      meta: { network: ARC_MAINNET_NETWORK, challenge: "not_x402_v2" },
+    }, { measured: ARC_MAINNET_NETWORK, reference: arcReference });
   } else {
     sheet.clear("arc_mainnet_usdc_missing", { measured: ARC_MAINNET_NETWORK, reference: arcReference });
   }
@@ -587,6 +624,19 @@ export function buildVerdictPreflight(input: BuildPreflightInput): VerdictPrefli
     notes.push({
       code: "price_not_quoted",
       detail: "The endpoint quoted no price for the empty probe request, so the budget was not compared. The price of a real request is in the challenge that request receives.",
+    });
+  }
+  if (!testnet && !stageFailed && input.otherAcceptFirst) {
+    const other = input.otherAcceptFirst;
+    const named = [
+      other.network ? `the ${other.network} accept` : "an accept",
+      other.payTo ? ` to ${other.payTo}` : "",
+      other.amountAtomic ? ` for ${other.amountAtomic} atomic units` : "",
+    ].join("");
+    notes.push({
+      code: "offer_not_first",
+      detail: `In the challenge an x402 client reads, a client registered for every eip155 network signs ${named} first, not the evaluated offer. Pay only preflight.offer: use an x402 v2 client restricted to ${ARC_MAINNET_NETWORK}, or veyra-trust-guard, which releases only that accept.`,
+      meta: { network: other.network, payTo: other.payTo, amountAtomic: other.amountAtomic },
     });
   }
 

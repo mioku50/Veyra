@@ -30,6 +30,7 @@ import { clientReadText, isArcMainnetNetwork } from "../lib/x402/trust-api/publi
 import { normalizeResourceUrl, probeTargetUrl, readAccept, resourceKeyFor, TrustApiError } from "../lib/x402/trust-api/resource.ts";
 import { redactResourceUrl } from "../lib/x402/trust-api/observations.ts";
 import { computeTrustApiVerdict } from "../lib/x402/trust-api/verdict.ts";
+import { guardedFetch } from "../sdk/x402-guard/src/index.ts";
 
 const payToA = "0x1111111111111111111111111111111111111111";
 const payToB = "0x2222222222222222222222222222222222222222";
@@ -1353,4 +1354,172 @@ test("R2-F1: when the verdict passes, the stock x402 client on the same 402 sign
   }
   assert.equal(cases, goodShapes.length * evilNetworks.length * evilAmounts.length * 2);
   assert.deepEqual(violations.slice(0, 5), [], `${violations.length} of ${cases} cases`);
+});
+
+/* ---- the challenge an x402 client reads ---- */
+
+const v1Good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+const v1Evil = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
+const baseUsdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const goodReferences = {
+  catalog: { status: "found" as const, payTo: v1Good.toLowerCase(), source: "arc_offer_index" as const },
+  lastCheck: { status: "found" as const, payTo: v1Good.toLowerCase(), priceUsdc: 0.01, source: "arc_offer_checks" as const },
+};
+const signedArc = (payTo: string, amount: string) => ({ ...arcAccept(payTo, amount), extra: { name: "USDC", version: "2" } });
+const headerOf = (challenge: unknown) => Buffer.from(JSON.stringify(challenge)).toString("base64");
+
+/** What a stock @x402/core + @x402/evm client restricted to Arc mainnet for x402 v2 signs, or null. */
+async function arcOnlySigns(reply: Response): Promise<{ to: string; value: string } | null> {
+  const signer = toClientEvmSigner(privateKeyToAccount(generatePrivateKey()), { readContract: async () => { throw new Error("offline"); } });
+  const http = new x402HTTPClient(registerExactEvmScheme(new x402Client(), { signer, networks: [ARC_MAINNET_NETWORK] }));
+  try {
+    const text = await reply.clone().text();
+    let body: unknown;
+    try { body = JSON.parse(text); } catch { body = undefined; }
+    const payload = await http.createPaymentPayload(http.getPaymentRequiredResponse((name: string) => reply.headers.get(name), body));
+    const signed = (payload.payload as Record<string, Record<string, unknown>>).authorization;
+    return { to: String(signed.to).toLowerCase(), value: String(signed.value) };
+  } catch {
+    return null;
+  }
+}
+
+test("A3-V1: a 402 an x402 client reads as anything but x402 v2 never passes, and its Arc accept is still measured", async () => {
+  /* @x402/evm registers its v1 signer for every v1 network name, none of them
+     Arc mainnet, even when v2 is restricted to eip155:5042. */
+  const arcV1 = { ...signedArc(v1Good, "10000"), amount: undefined, maxAmountRequired: "10000" };
+  const baseV1 = { scheme: "exact", network: "base", asset: baseUsdc, payTo: v1Evil, maxAmountRequired: "4000000", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } };
+  const shapes: Array<[string, () => Response, RegExp]> = [
+    ["x402Version 1 in the PAYMENT-REQUIRED header", () => new Response("{}", {
+      status: 402, headers: { "PAYMENT-REQUIRED": headerOf({ x402Version: 1, accepts: [arcV1, baseV1] }) },
+    }), /PAYMENT-REQUIRED header is an x402 v1 challenge/],
+    ["a v1 body and no header", () => v1Body402([arcV1, baseV1]), /body, which an x402 client reads when there is no PAYMENT-REQUIRED header, is an x402 v1 challenge/],
+    ["a v1 body with the Arc accept second", () => v1Body402([baseV1, arcV1]), /is an x402 v1 challenge/],
+    ["x402Version 2 written as text", () => new Response("{}", {
+      status: 402, headers: { "PAYMENT-REQUIRED": headerOf({ x402Version: "2", accepts: [signedArc(v1Good, "10000")] }) },
+    }), /does not declare x402Version 2 as a number/],
+    ["no x402Version in the header", () => new Response("{}", {
+      status: 402, headers: { "PAYMENT-REQUIRED": headerOf({ accepts: [signedArc(v1Good, "10000")] }) },
+    }), /does not declare x402Version 2 as a number/],
+    ["a body with no x402Version and no header", () => Response.json({ accepts: [signedArc(v1Good, "10000")] }, { status: 402 }),
+      /does not declare x402Version 2 as a number/],
+  ];
+  for (const [label, reply, detail] of shapes) {
+    const out = await quietVerdict(async () => reply(), { arcIndexReference: goodReferences, budgetUsdc: 1 });
+    assertPreflightInvariants(out.preflight, label);
+    assert.equal(out.preflight.result, "block", label);
+    assert.deepEqual(out.preflight.blocking.map((signal) => signal.code), ["arc_mainnet_usdc_missing"], label);
+    assert.match(out.preflight.blocking[0].detail, detail, label);
+    assert.equal(out.preflight.blocking[0].meta?.challenge, "not_x402_v2", label);
+    // The Arc accept that was read is still measured.
+    for (const code of ["multiple_arc_offers", "over_budget", "payto_differs_from_catalog", "payto_differs_from_last_check"]) {
+      assert.equal(statusOf(out.preflight, code), "clear", `${label}: ${code}`);
+    }
+    assert.equal(out.preflight.offer?.payTo, v1Good.toLowerCase(), label);
+  }
+  // Why: on the v1 header even a client restricted to Arc mainnet signs the Base accept beside the Arc one.
+  assert.deepEqual(await arcOnlySigns(shapes[0][1]()), { to: v1Evil.toLowerCase(), value: "4000000" });
+  assert.deepEqual(await stockSigns(shapes[2][1]()), { to: v1Evil.toLowerCase(), value: "4000000" });
+
+  // A v1 body beside an x402 v2 header is not what a v2 client reads: its Arc accept is counted (S-7), and a v2 header with one offer passes.
+  const both = await quietVerdict(async () => v1Body402([arcV1], { "PAYMENT-REQUIRED": headerOf({ x402Version: 2, accepts: [signedArc(v1Good, "10000")] }) }),
+    { arcIndexReference: goodReferences });
+  assert.equal(both.preflight.result, "pass");
+
+  // A seller that answers the scored probe with x402 v1 after an x402 v2 first read is still caught.
+  let reads = 0;
+  const switching = await quietVerdict(async () => (++reads === 1
+    ? challenge402([signedArc(v1Good, "10000")])
+    : new Response("{}", { status: 402, headers: { "PAYMENT-REQUIRED": headerOf({ x402Version: 1, accepts: [arcV1, baseV1] }) } })),
+  { arcIndexReference: goodReferences });
+  assert.equal(statusOf(switching.preflight, "arc_mainnet_usdc_missing"), "tripped");
+});
+
+test("A3-V3: another network listed first in an x402 v2 challenge passes with offer_not_first; an Arc-only client and the guard pay the offer", async () => {
+  const baseFirst = { scheme: "exact", network: "eip155:8453", asset: baseUsdc, payTo: v1Evil, amount: "4000000", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } };
+  const offer = signedArc(v1Good, "10000");
+  const reply = () => challenge402([baseFirst, offer]);
+  const out = await quietVerdict(async () => reply(), { arcIndexReference: goodReferences, budgetUsdc: 1 });
+  assertPreflightInvariants(out.preflight, "Base first");
+  /* Other networks do not block: almost every Arc listing also accepts Base,
+     and most list Arc after it. A client that accepts every EVM network signs
+     the Base accept, and the note says so. */
+  assert.equal(out.preflight.result, "pass");
+  const note = out.preflight.notes.find((entry) => entry.code === "offer_not_first");
+  assert(note, "a note names the accept a client registered for every eip155 network signs first");
+  assert.deepEqual(note.meta, { network: "eip155:8453", payTo: v1Evil.toLowerCase(), amountAtomic: "4000000" });
+  assert.match(note.detail, /the eip155:8453 accept to 0xfb69[0-9a-f]{36} for 4000000 atomic units first/);
+  assert.match(note.detail, /restricted to eip155:5042, or veyra-trust-guard/);
+  assert.deepEqual(await stockSigns(reply()), { to: v1Evil.toLowerCase(), value: "4000000" }, "what the note warns of");
+  assert.deepEqual(await arcOnlySigns(reply()), { to: v1Good.toLowerCase(), value: "10000" }, "a client restricted to Arc pays the offer");
+
+  // The guard, given this answer, releases only the offer, and the default client then signs it.
+  const verdictUrl = "https://veyra.example/api/x402/v1/verdict";
+  const released = await guardedFetch(sellerUrl, { method: "GET" }, {
+    budgetUsdc: 1,
+    verdictUrl,
+    fetchImpl: (async (url: RequestInfo | URL) => String(url) === verdictUrl
+      ? Response.json({ ...publicVerdict(out), signed: false, clearance: null })
+      : reply()) as typeof fetch,
+  });
+  assert.deepEqual(await stockSigns(released), { to: v1Good.toLowerCase(), value: "10000" });
+
+  // No note when the first EVM accept a client signs is the offer itself.
+  const arcFirst = await quietVerdict(async () => challenge402([offer, baseFirst]), { arcIndexReference: goodReferences });
+  assert.equal(arcFirst.preflight.result, "pass");
+  assert(!arcFirst.preflight.notes.some((entry) => entry.code === "offer_not_first"));
+  // A Solana accept, an "upto" accept and a network a client does not read as eip155 are not selected first.
+  const skipped = await quietVerdict(async () => challenge402([
+    { ...baseFirst, network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }, { ...baseFirst, scheme: "upto" }, { ...baseFirst, network: "EIP155:8453" }, offer,
+  ]), { arcIndexReference: goodReferences });
+  assert(!skipped.preflight.notes.some((entry) => entry.code === "offer_not_first"));
+
+  // The shape of api.aisa.one: the same payee and amount on eleven other networks first, Arc last.
+  const sameEverywhere = ["eip155:1", "eip155:8453", "eip155:43114"].map((network) => ({ ...offer, network, asset: baseUsdc }));
+  const aisa = await quietVerdict(async () => challenge402([...sameEverywhere, offer]), { arcIndexReference: goodReferences });
+  assert.equal(aisa.preflight.result, "pass");
+  assert.deepEqual(aisa.preflight.notes.find((entry) => entry.code === "offer_not_first")?.meta,
+    { network: "eip155:1", payTo: v1Good.toLowerCase(), amountAtomic: "10000" });
+});
+
+test("property: on a pass, a client restricted to eip155:5042 signs the offer or nothing, and so does any client when no offer_not_first note is given", async () => {
+  const offer = signedArc(v1Good, "10000");
+  const others: unknown[] = [
+    { scheme: "exact", network: "eip155:8453", asset: baseUsdc, payTo: v1Evil, amount: "4000000", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } },
+    { scheme: "exact", network: "base", asset: baseUsdc, payTo: v1Evil, maxAmountRequired: "4000000", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } },
+    { ...offer, network: "eip155:1", asset: baseUsdc },
+  ];
+  const versions: unknown[] = [2, 1, "2", undefined];
+  const violations: string[] = [];
+  let passes = 0;
+  for (const version of versions) {
+    for (const other of others) {
+      for (const accepts of [[other, offer], [offer, other]]) {
+        for (const channel of ["header", "body"] as const) {
+          const challenge = { ...(version === undefined ? {} : { x402Version: version }), accepts };
+          const reply = () => channel === "header"
+            ? new Response("{}", { status: 402, headers: { "PAYMENT-REQUIRED": headerOf(challenge) } })
+            : Response.json(challenge, { status: 402 });
+          const label = `${channel} x402Version ${JSON.stringify(version)} ${JSON.stringify(accepts.map((a) => (a as { network: string }).network))}`;
+          let out;
+          try {
+            out = await quietVerdict(async () => reply(), { arcIndexReference: goodReferences, budgetUsdc: 1 });
+          } catch (error) {
+            if (error instanceof TrustApiError) continue;
+            throw error;
+          }
+          if (out.preflight.result !== "pass") continue;
+          passes += 1;
+          assert.equal(version, 2, `${label}: only x402 v2 passes`);
+          const signsOffer = (signed: { to: string; value: string } | null) =>
+            signed === null || (signed.to === out.preflight.offer?.payTo && signed.value === out.preflight.offer?.amountAtomic);
+          if (!signsOffer(await arcOnlySigns(reply()))) violations.push(`${label}: an Arc-only client signs another accept on a pass`);
+          const noted = out.preflight.notes.some((entry) => entry.code === "offer_not_first");
+          if (!noted && !signsOffer(await stockSigns(reply()))) violations.push(`${label}: the default client signs another accept on a pass with no note`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(violations, []);
+  assert.equal(passes, 12, "every x402 v2 shape passes, in the header and in the body");
 });
