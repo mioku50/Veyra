@@ -27,6 +27,16 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   poweredByHeader: false,
+  /* Next 16.3 caches Turbopack's work for `next build` in .next/cache, and
+     Vercel restores that directory before every build. Twice the deployed
+     build has compiled new pages against the OLD app/globals.css from that
+     cache: on 2026-09-13 (2f312d8), and on 2026-12-01, when the Instrument
+     stylesheet added through @import never shipped. Every cold build had it:
+     CI, the release gate and local clones. So production builds cold too,
+     the same way the release gate verifies it. */
+  experimental: {
+    turbopackFileSystemCacheForBuild: false,
+  },
   async redirects() {
     return [
       {
