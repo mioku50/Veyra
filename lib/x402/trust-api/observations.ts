@@ -133,60 +133,19 @@ export async function loadEndpointObservations(
   }
 }
 
-/** The candidate id prefix the public verdict writes. Those rows record what an
- *  anonymous caller's request saw, so they never serve as a payee reference. */
-export const PUBLIC_VERDICT_CANDIDATE_PREFIX = "direct:";
-
-export type TrustedPayeeObservation =
-  | { status: "found"; payTo: string; priceUsdc: number | null; observedAt: string }
-  | { status: "absent" }
-  | { status: "error" };
-
 /**
- * The latest observation of this resource's payee made by a Veyra process,
- * not by the public verdict. Unlike loadEndpointObservations, a read failure is
- * reported, so a caller can say the comparison was not made.
+ * The candidate id prefix the verdict writes (the free public verdict and the
+ * testnet clearance). Those rows record what a caller's request saw.
+ *
+ * No row of this table is a payee reference. Every writer runs because someone
+ * asked: the verdict writes "direct:" rows for anonymous callers, and counterparty
+ * selection writes "x402:" rows for paying /arc/select callers, Machine API
+ * tenants and the Nova agents their owners set up. Any of them can record a
+ * swapped payee on demand, so a reference read from here could be reset by the
+ * party it is meant to catch. The payee references are the catalogue crawl
+ * (arc_offer_index) and Veyra's own scheduled checks (arc_offer_checks).
  */
-export async function loadTrustedPayeeObservation(
-  resourceKey: string,
-  paymentOption: { network: string; asset: string },
-): Promise<TrustedPayeeObservation> {
-  try {
-    const { data, error } = await getByoaClient().from(OBSERVATION_TABLE)
-      .select("observed_pay_to, observed_price_usdc, probed_at, candidate_id")
-      .eq("resource_key", resourceKey)
-      .eq("network", paymentOption.network)
-      .eq("observed_asset", paymentOption.asset)
-      .not("candidate_id", "is", null)
-      .not("candidate_id", "like", `${PUBLIC_VERDICT_CANDIDATE_PREFIX}%`)
-      .not("observed_pay_to", "is", null)
-      .order("probed_at", { ascending: false })
-      .limit(1);
-    if (error) {
-      console.warn("x402_observation_read_failed", { code: error.code });
-      return { status: "error" };
-    }
-    const row = (data ?? [])[0] as Partial<EndpointObservationRow> | undefined;
-    /* Filtered here as well, so a store that ignores a filter cannot hand back
-       a row the public verdict wrote. */
-    if (!row || typeof row.observed_pay_to !== "string" || !row.candidate_id
-      || row.candidate_id.startsWith(PUBLIC_VERDICT_CANDIDATE_PREFIX)) {
-      return { status: "absent" };
-    }
-    const price = numeric(row.observed_price_usdc ?? null);
-    return {
-      status: "found",
-      payTo: row.observed_pay_to.toLowerCase(),
-      priceUsdc: price !== null && price > 0 ? price : null,
-      observedAt: String(row.probed_at ?? ""),
-    };
-  } catch (error) {
-    console.warn("x402_observation_store_unavailable", {
-      errorName: error instanceof Error ? error.name : "unknown_error",
-    });
-    return { status: "error" };
-  }
-}
+export const PUBLIC_VERDICT_CANDIDATE_PREFIX = "direct:";
 
 export function rowToApiQualityObservation(row: EndpointObservationRow): ApiQualityObservation {
   /* A stored 0 is a seller pricing the probe's empty request, not a price (see

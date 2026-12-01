@@ -649,9 +649,9 @@ test("payee references: missing, unreadable, and the public verdict's own observ
     const checksQuery = log.find((entry) => entry.table === "arc_offer_checks");
     assert.deepEqual(checksQuery?.filters.find((filter) => filter.column === "live_payee"),
       { op: "not.is", column: "live_payee", value: null }, "only checks that saw a payee are a reference");
-    const trusted = log.find((entry) => entry.table === "x402_endpoint_observations" && isTrustedQuery(entry.filters));
-    assert(trusted?.filters.some((filter) => filter.op === "not.like" && filter.value === "direct:%"));
-    assert(trusted?.filters.some((filter) => filter.column === "network" && filter.value === ARC_MAINNET_NETWORK));
+    /* Every observation row was written because someone asked, so none is looked up as a payee reference. */
+    assert(!log.some((entry) => entry.table === "x402_endpoint_observations" && isTrustedQuery(entry.filters)),
+      "no endpoint observation is looked up as a payee reference");
   } finally {
     setByoaClientForTesting(null);
   }
@@ -684,25 +684,46 @@ test("payee references: missing, unreadable, and the public verdict's own observ
     setByoaClientForTesting(null);
   }
 
-  // A crawler observation with another payee trips the comparison.
-  setByoaClientForTesting(fakeDb({
-    x402_endpoint_observations: (filters) => ({
-      data: isTrustedQuery(filters) ? [{ ...directRowFor(payToC), candidate_id: "x402:0123456789abcdef01234567" }] : [],
-      error: null,
-    }),
-  }));
+  /* A row counterparty selection wrote ("x402:"), recording a payee swap it saw
+     (catalog_drift payto_changed), is never a reference either: a paying
+     /arc/select caller could otherwise set the baseline right after a swap.
+     The store hands it back for every observation query, filtered or not. */
+  const selectionRow = {
+    ...directRowFor(payToC),
+    observation_id: "obs-1",
+    resource_key: "0".repeat(64),
+    resource_url: sellerUrl,
+    method: "GET",
+    network: ARC_MAINNET_NETWORK,
+    observed_asset: arcUsdc,
+    candidate_id: "x402:0123456789abcdef01234567",
+    catalog_drift: ["payto_changed"],
+    reachable: true,
+    responded_with_402: true,
+    challenge_parseable: true,
+    challenge_transport: "payment_required_header",
+    http_status: 402,
+    http_status_class: "4xx",
+    latency_ms: 120,
+    integrity_score: 0,
+    critical_failure: "accepts_matches_catalog",
+    error_category: "none",
+    probe_version: "test",
+  };
+  setByoaClientForTesting(fakeDb({ x402_endpoint_observations: () => ({ data: [selectionRow], error: null }) }));
   try {
-    const crawled = await verdictFor(live, { arcIndexReference: undefined });
-    assert.equal(crawled.preflight.result, "block");
-    const check = crawled.preflight.checks.find((entry) => entry.code === "payto_differs_from_last_check");
-    assert.equal(check?.status, "tripped");
-    assert.equal(check?.reference?.source, "x402_endpoint_observations");
-    assert.equal(check?.reference?.value, payToC);
+    const selected = await verdictFor(live, { arcIndexReference: undefined });
+    assertPreflightInvariants(selected.preflight, "selection observation");
+    assert.equal(statusOf(selected.preflight, "payto_differs_from_last_check"), "not_reported:no_saved_check");
+    assert(!selected.preflight.blocking.some((signal) => signal.code === "payto_differs_from_last_check"));
+    assert(!selected.preflight.checks.some((entry) => entry.reference?.source === "x402_endpoint_observations"),
+      "no check takes its reference from x402_endpoint_observations");
+    assert(selected.preflight.notes.some((note) => note.code === "no_saved_check"));
   } finally {
     setByoaClientForTesting(null);
   }
 
-  // A saved check with another payee trips it, and wins over observations.
+  // A saved check with another payee trips it.
   setByoaClientForTesting(fakeDb({
     arc_offer_checks: () => ({ data: [{ live_payee: payToB, live_amount: "100000", checked_at: "2026-11-30T10:00:00Z" }], error: null }),
   }));

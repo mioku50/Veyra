@@ -92,10 +92,26 @@ assert.equal(baseline?.priceUsdc, 0.001);
 
 type ObservationInput = Record<string, unknown>;
 const stored: ObservationInput[] = [];
-function mockObservations(history: EndpointObservationRow[]): SupabaseClient {
+type SavedCheckRow = { resource_key: string; live_payee: string; live_amount: string | null; checked_at: string };
+
+/** Every table reads the observation history, except arc_offer_checks when saved checks are given. */
+function mockObservations(history: EndpointObservationRow[], savedChecks?: SavedCheckRow[]): SupabaseClient {
   return {
-    from: () => ({
+    from: (table: string) => ({
       select: () => {
+        if (savedChecks && table === "arc_offer_checks") {
+          let checks = savedChecks;
+          const checkQuery = {
+            eq(field: keyof SavedCheckRow, value: string) {
+              checks = checks.filter((item) => item[field] === value);
+              return checkQuery;
+            },
+            not: () => checkQuery,
+            order: () => checkQuery,
+            limit: async (limit: number) => ({ data: checks.slice(0, limit), error: null }),
+          };
+          return checkQuery;
+        }
         let rows = history;
         const query = {
           eq(field: keyof EndpointObservationRow, value: string) {
@@ -305,13 +321,19 @@ function row(over: Partial<EndpointObservationRow>): EndpointObservationRow {
 }
 
 const resourceKey = resourceKeyFor("GET", canonical);
-setByoaClientForTesting(mockObservations([
+const driftHistory = [
   row({ resource_key: resourceKey, method: "GET", network: "eip155:84532", observed_price_usdc: 1 }),
   row({ resource_key: resourceKey, method: "GET", network: ARC_MAINNET_NETWORK,
     observed_asset: ARC_MAINNET_USDC_ADDRESS, observed_price_usdc: 0.001234,
     observed_pay_to: "0x3333333333333333333333333333333333333333",
   }),
-]));
+];
+/* On the public route the legacy payee alert reads Veyra's saved check, the
+   same reference the preflight compares with. */
+setByoaClientForTesting(mockObservations(driftHistory, [{
+  resource_key: resourceKey, live_payee: "0x3333333333333333333333333333333333333333",
+  live_amount: "1234", checked_at: "2026-09-01T00:00:00.000Z",
+}]));
 const driftVerdict = await computeTrustApiVerdict({
   ...input, method: "GET", probeFetchImpl: fetchVerdict,
 });
@@ -322,6 +344,41 @@ assert.ok(driftVerdict.alerts.some((alert) => alert.code === "pay_to_changed"
   && alert.detail.includes("0x3333333333333333333333333333333333333333")));
 assert.equal(stored.at(-1)?.network, ARC_MAINNET_NETWORK);
 assert.equal(stored.at(-1)?.resource_key, resourceKey);
+
+/* The observation history is written by callers (the public verdict writes a
+   row on every call), so it never drives the legacy payee fields. After a
+   swap, the row an anonymous verdict wrote with the new payee must not clear
+   the alert, the risk signal or granted while the saved check names the old
+   payee; and history alone, with no saved check, raises no payee alert. */
+const singleArcOffer = async (_: string, init: RequestInit) => init.method === "GET"
+  ? new Response(null, {
+    status: 402,
+    headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts: [arcQuote] })).toString("base64") },
+  })
+  : new Response(null, { status: 405 });
+const afterSwap = [row({
+  resource_key: resourceKey, method: "GET", network: ARC_MAINNET_NETWORK, candidate_id: "direct:0123456789abcdef",
+  observed_asset: ARC_MAINNET_USDC_ADDRESS, observed_price_usdc: 0.001234, observed_pay_to: arcQuote.payTo,
+  probed_at: "2026-09-02T00:00:00.000Z",
+})];
+setByoaClientForTesting(mockObservations(afterSwap, [{
+  resource_key: resourceKey, live_payee: "0x3333333333333333333333333333333333333333",
+  live_amount: "1234", checked_at: "2026-09-01T00:00:00.000Z",
+}]));
+const resetAttempt = await computeTrustApiVerdict({ ...input, method: "GET", probeFetchImpl: singleArcOffer });
+assert.ok(resetAttempt.alerts.some((alert) => alert.code === "pay_to_changed"
+  && alert.detail.includes("0x3333333333333333333333333333333333333333 → " + arcQuote.payTo)),
+  "a caller-written observation does not reset the legacy payee alert");
+assert.equal(resetAttempt.granted, false);
+assert.ok(resetAttempt.trustDecision.riskSignals.includes("COUNTERPARTY_FARMING"));
+assert.equal(resetAttempt.preflight.result, "block");
+assert.ok(resetAttempt.preflight.blocking.some((signal) => signal.code === "payto_differs_from_last_check"));
+
+setByoaClientForTesting(mockObservations(driftHistory, []));
+const historyOnly = await computeTrustApiVerdict({ ...input, method: "GET", probeFetchImpl: singleArcOffer });
+assert.ok(!historyOnly.alerts.some((alert) => alert.code === "pay_to_changed"),
+  "observation history alone is not a payee reference");
+assert.ok(!historyOnly.trustDecision.riskSignals.includes("COUNTERPARTY_FARMING"));
 
 setByoaClientForTesting(mockObservations([]));
 const zeroVerdict = await computeTrustApiVerdict({

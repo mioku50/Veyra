@@ -67,7 +67,7 @@ export type PreflightCheckStatus = "clear" | "tripped" | "not_reported";
 export type PreflightNotReportedReason =
   /** The resource has no catalogue row with a listed payee. */
   | "no_catalog_reference"
-  /** No saved check with a live payee, and no trusted prior observation. */
+  /** No saved Veyra check (arc_offer_checks) saw a live payee. */
   | "no_saved_check"
   /** The reference lookup errored or timed out. */
   | "reference_unavailable"
@@ -164,7 +164,8 @@ export type BuildPreflightInput = {
   /** @deprecated Use references.lastCheck. */
   lastCheckPayTo?: string | null;
   lastCheckPriceUsdc?: number | null;
-  /** @deprecated Use references.lastCheck with a trusted observation. */
+  /** @deprecated Use references.lastCheck. Veyra's routes never set it: no
+   *  endpoint observation is a payee reference (see loadArcIndexReference). */
   lastObservationPayTo?: string | null;
   /** Used only for the price_changed note when no saved check has a price. */
   lastObservationPriceUsdc?: number | null;

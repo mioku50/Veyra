@@ -36,7 +36,6 @@ import {
   buildEvidenceWithHistory,
   ENDPOINT_HISTORY_LIMIT,
   loadEndpointObservations,
-  loadTrustedPayeeObservation,
   PUBLIC_VERDICT_CANDIDATE_PREFIX,
   recordEndpointObservation,
   summariseEndpointHistory,
@@ -175,6 +174,8 @@ function alertsFrom(input: {
   changes: EndpointChangeEvent[];
   liveAccept: ObservedAccept | null;
   lastPayTo: string | null;
+  /** Where lastPayTo came from, for the alert's wording. */
+  lastPayToFrom?: "saved_check" | "observation";
   quotedZero: boolean;
 }): TrustApiAlert[] {
   const alerts: TrustApiAlert[] = [];
@@ -202,7 +203,9 @@ function alertsFrom(input: {
     alerts.push({
       code: "pay_to_changed",
       severity: "critical",
-      detail: `The payee changed since Veyra last observed this endpoint: ${input.lastPayTo} → ${livePayTo}.`,
+      detail: input.lastPayToFrom === "saved_check"
+        ? `The payee changed since ${BRAND.name}'s last saved check of this endpoint: ${input.lastPayTo} → ${livePayTo}.`
+        : `The payee changed since ${BRAND.name} last observed this endpoint: ${input.lastPayTo} → ${livePayTo}.`,
     });
   }
 
@@ -279,10 +282,14 @@ function withTimeout<T>(promise: PromiseLike<T>, fallback: T): Promise<T> {
 }
 
 /**
- * Reads the payee references from Veyra's own catalogue crawl and saved
- * checks. A lookup that fails is reported as unavailable, never as agreement,
- * and observations the public verdict wrote are never a reference: otherwise
- * one anonymous call after a payee swap would make the swap the baseline.
+ * Reads the payee references from Veyra's own catalogue crawl and its own
+ * scheduled checks, and from nothing else. A lookup that fails is reported as
+ * unavailable, never as agreement.
+ *
+ * x402_endpoint_observations is never a reference: every row there was written
+ * because a caller asked (see PUBLIC_VERDICT_CANDIDATE_PREFIX), so one request
+ * after a payee swap would make the swap the baseline. With no saved check the
+ * comparison is reported as not made (no_saved_check).
  */
 async function loadArcIndexReference(resourceKey: string): Promise<ArcIndexReferences> {
   const unavailable: ArcIndexReferences = {
@@ -298,19 +305,8 @@ async function loadArcIndexReference(resourceKey: string): Promise<ArcIndexRefer
       .limit(1)
       .then((res) => res, () => ({ data: null, error: { code: "fetch_failed" } })),
     { data: null, error: { code: "timeout" } });
-    const check = withTimeout(db.from("arc_offer_checks")
-      .select("live_payee, live_amount, checked_at")
-      .eq("resource_key", resourceKey)
-      .not("live_payee", "is", null)
-      .order("checked_at", { ascending: false })
-      .limit(1)
-      .then((res) => res, () => ({ data: null, error: { code: "fetch_failed" } })),
-    { data: null, error: { code: "timeout" } });
-    /* Read alongside, so a missing saved check costs no extra round trip. */
-    const trusted = withTimeout(loadTrustedPayeeObservation(resourceKey, {
-      network: ARC_MAINNET_NETWORK, asset: ARC_MAINNET_USDC_ADDRESS,
-    }), { status: "error" as const });
-    const [listingRes, checkRes, observed] = await Promise.all([listing, check, trusted]);
+    const check = withTimeout(loadLatestSavedCheck(db, resourceKey), { data: null, error: { code: "timeout" } });
+    const [listingRes, checkRes] = await Promise.all([listing, check]);
 
     let catalog: PreflightRefState;
     if (listingRes.error || !Array.isArray(listingRes.data)) {
@@ -327,39 +323,42 @@ async function loadArcIndexReference(resourceKey: string): Promise<ArcIndexRefer
         : { status: "absent", source: "arc_offer_index" };
     }
 
-    let lastCheck: PreflightRefState;
-    const checkRow = !checkRes.error && Array.isArray(checkRes.data)
-      ? checkRes.data[0] as { live_payee?: unknown; live_amount?: unknown; checked_at?: unknown } | undefined
-      : undefined;
-    if (checkRes.error || !Array.isArray(checkRes.data)) {
-      lastCheck = { status: "error", source: "arc_offer_checks" };
-    } else if (typeof checkRow?.live_payee === "string" && isAddress(checkRow.live_payee)) {
-      const amount = typeof checkRow.live_amount === "string" && /^\d{1,30}$/.test(checkRow.live_amount)
-        && checkRow.live_amount !== "0"
-        ? Number(checkRow.live_amount) / 1_000_000
-        : null;
-      lastCheck = {
-        status: "found",
-        payTo: checkRow.live_payee.toLowerCase(),
-        priceUsdc: amount,
-        observedAt: typeof checkRow.checked_at === "string" ? checkRow.checked_at : null,
-        source: "arc_offer_checks",
-      };
-    } else {
-      lastCheck = observed.status === "found"
-        ? {
-            status: "found",
-            payTo: observed.payTo,
-            priceUsdc: observed.priceUsdc,
-            observedAt: observed.observedAt,
-            source: "x402_endpoint_observations",
-          }
-        : { status: observed.status, source: "arc_offer_checks" };
-    }
-    return { catalog, lastCheck };
+    return { catalog, lastCheck: savedCheckReference(checkRes) };
   } catch {
     return unavailable;
   }
+}
+
+type SavedCheckRead = { data: unknown; error: unknown };
+
+/** The latest of Veyra's own scheduled checks of a resource that saw a payee. */
+function loadLatestSavedCheck(db: ReturnType<typeof getByoaClient>, resourceKey: string): PromiseLike<SavedCheckRead> {
+  return db.from("arc_offer_checks")
+    .select("live_payee, live_amount, checked_at")
+    .eq("resource_key", resourceKey)
+    .not("live_payee", "is", null)
+    .order("checked_at", { ascending: false })
+    .limit(1)
+    .then((res) => res, () => ({ data: null, error: { code: "fetch_failed" } }));
+}
+
+/** A saved-check read as a payee reference: found, absent, or error. */
+function savedCheckReference(read: SavedCheckRead): PreflightRefState {
+  if (read.error || !Array.isArray(read.data)) return { status: "error", source: "arc_offer_checks" };
+  const row = read.data[0] as { live_payee?: unknown; live_amount?: unknown; checked_at?: unknown } | undefined;
+  if (typeof row?.live_payee !== "string" || !isAddress(row.live_payee)) {
+    return { status: "absent", source: "arc_offer_checks" };
+  }
+  const amount = typeof row.live_amount === "string" && /^\d{1,30}$/.test(row.live_amount) && row.live_amount !== "0"
+    ? Number(row.live_amount) / 1_000_000
+    : null;
+  return {
+    status: "found",
+    payTo: row.live_payee.toLowerCase(),
+    priceUsdc: amount,
+    observedAt: typeof row.checked_at === "string" ? row.checked_at : null,
+    source: "arc_offer_checks",
+  };
 }
 
 function isReferences(value: ArcIndexReference | ArcIndexReferences): value is ArcIndexReferences {
@@ -614,6 +613,21 @@ export async function computeTrustApiVerdict(input: {
     probedAt: probe.probedAt,
   });
 
+  /* The payee the legacy fields compare with: alerts.pay_to_changed and the
+     COUNTERPARTY_FARMING risk signal, and through them granted and decision.
+     On the public route it is the saved check the preflight compares with,
+     never the observation history: callers write that history, so one
+     anonymous verdict after a payee swap would otherwise reset these fields.
+     The testnet clearance has no Arc reference and keeps its history. */
+  const savedCheckPayTo = arcIndexReference.lastCheck.status === "found"
+    && typeof arcIndexReference.lastCheck.payTo === "string"
+    ? arcIndexReference.lastCheck.payTo.toLowerCase()
+    : null;
+  const previousPayTo = publicChallenge
+    ? savedCheckPayTo
+    : lastObservation?.observed_pay_to?.toLowerCase() ?? null;
+  const previousPayToNow = publicChallenge ? savedCheckPayTo : summary.payToNow;
+
   const candidate = candidateFromAccept({ resource, method, accept: liveAccept, capability });
   const trustDecision = buildMarketplaceTrustDecision({
     requesterWallet: input.requesterWallet && isAddress(input.requesterWallet)
@@ -631,9 +645,9 @@ export async function computeTrustApiVerdict(input: {
     expiresAt: new Date(now.getTime() + TRUST_DECISION_EXPIRY_SECONDS * 1000).toISOString(),
     // A payee that moved since Veyra last looked is exactly the condition the
     // policy must treat as hostile rather than merely note.
-    riskSignals: summary.payToNow
+    riskSignals: previousPayToNow
       && probe.observedPayTo
-      && summary.payToNow !== probe.observedPayTo.toLowerCase()
+      && previousPayToNow !== probe.observedPayTo.toLowerCase()
       ? ["COUNTERPARTY_FARMING"]
       : [],
   });
@@ -645,7 +659,8 @@ export async function computeTrustApiVerdict(input: {
     drift: probe.catalogDrift,
     changes: summary.changes,
     liveAccept,
-    lastPayTo: lastObservation?.observed_pay_to?.toLowerCase() ?? null,
+    lastPayTo: previousPayTo,
+    lastPayToFrom: publicChallenge ? "saved_check" : "observation",
     quotedZero: probe.quotedZero,
   });
 
