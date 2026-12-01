@@ -11,17 +11,28 @@ import {
 } from "@/components/instrument/integration-snippets";
 import {
   CONDITION_SENTENCE,
+  NOTE_DETAIL,
   PASS_DOES_NOT_MEAN,
   PREFLIGHT_MEANING,
+  REASON_DETAIL,
   REASON_LABEL,
+  SOURCE_DETAIL,
+  STATUS_DETAIL,
   referenceSourceLabel,
 } from "@/components/instrument/plain-language";
+import { Breakable } from "@/components/instrument/breakable";
 import { SectionHeader } from "@/components/instrument/section-header";
 import { CONTRACT_BLOCKING_CODES, NOT_REPORTED_REASONS } from "@/components/instrument/verdict-view";
+import { BRAND } from "@/lib/brand";
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
 import { DEVELOPERS_DESCRIPTION, DEVELOPERS_TITLE, SITE_OPEN_GRAPH_IMAGE } from "@/lib/home-metadata";
 import { ARC_OPENAPI_PATH, ARC_TRUST_API } from "@/lib/x402/trust-api/arc-mainnet";
-import { TRUST_API_MAX_BUDGET_USDC } from "@/lib/x402/trust-api/verdict";
+import {
+  PREFLIGHT_CHECK_SCHEMA,
+  PUBLISHED_PREFLIGHT_NOTE_CODES,
+  PUBLISHED_REFERENCE_SOURCES,
+} from "@/lib/x402/trust-api/preflight-schema";
+import { TRUST_API_MAX_BUDGET_USDC, TRUST_API_VERDICT_TTL_SECONDS } from "@/lib/x402/trust-api/verdict";
 
 export const metadata: Metadata = {
   title: DEVELOPERS_TITLE,
@@ -32,27 +43,42 @@ export const metadata: Metadata = {
 
 const snippet = (id: "mcp" | "npm" | "rest") => INTEGRATION_SNIPPETS.find((entry) => entry.id === id)!;
 
-const REFERENCE_SOURCES = ["arc_offer_index", "arc_offer_checks", "x402_endpoint_observations", "caller_budget", "arc_mainnet"];
+/* The field reference follows lib/x402/trust-api/preflight.ts (VerdictPreflight,
+   PreflightCheck, PreflightOffer) and http.ts (refusal bodies). The code,
+   status, reason, note and source lists come from the API's published schema,
+   so this page cannot list a different set. */
+const CHECK_STATUSES = PREFLIGHT_CHECK_SCHEMA.properties.status.enum;
+const VERDICT_TTL_MINUTES = TRUST_API_VERDICT_TTL_SECONDS / 60;
 
 const PREFLIGHT_FIELDS: Array<[string, string]> = [
-  ["result", "\"pass\" or \"block\". The answer. Read this field and nothing else to decide."],
-  ["blocking[]", "{code, detail, meta?} for each condition that tripped. Empty on pass."],
-  ["notes[]", "{code, detail} observations that do not block, such as a missing schema or no saved check to compare with."],
+  ["result", "\"pass\" or \"block\". The answer. Read this field and nothing else to decide. block exactly when summary.tripped > 0."],
+  ["blocking[]", "{code, detail, meta?} for each condition that tripped, in the order of checks[]. Empty on pass."],
+  ["notes[]", "{code, detail, meta?}: facts that do not block on their own, such as a missing schema or no saved check to compare with. The codes are listed below."],
   ["checks[]", "Every block condition, one entry each, in a fixed order: {code, status, reason?, measured?, reference?, detail?}. Count them; do not assume a number."],
-  ["checks[].status", "clear (evaluated, did not trip), tripped (stops the payment, and the code is in blocking[]) or not_reported (not measured on this check; reason says why). not_reported is not a pass of that condition."],
-  ["checks[].reference", "What the live value was compared with: {source, value, observedAt?}."],
-  ["summary", "{total, tripped, clear, notReported}. result is block exactly when tripped > 0."],
-  ["offer", "The exact Arc accept that was evaluated: {scheme, network, asset, payTo, amountAtomic, maxTimeoutSeconds}. Pay only this accept. null on a refusal."],
-  ["meaning", "What pass means, in words."],
-  ["evaluatedAt", "ISO time of the evaluation. A verdict expires five minutes after issuedAt."],
+  ["checks[].status", `${CHECK_STATUSES.join(", ")}: see the statuses below. not_reported is not a pass of that condition.`],
+  ["checks[].reason", "Present only when status is not_reported: why the condition was not measured (listed below)."],
+  ["checks[].measured", "The live value that was compared, when there was one. Addresses are lowercase; USDC is a 6-decimal string."],
+  ["checks[].reference", "What the live value was compared with: {source, value, observedAt?}. The sources are listed below."],
+  ["checks[].detail", "The blocking signal's text, when the condition tripped."],
+  ["summary", "{total, tripped, clear, notReported}: the counts of checks[] by status. total is checks.length."],
+  ["offer", "The exact Arc Mainnet USDC accept that was evaluated, addresses lowercase: {scheme, network, asset, payTo, amountAtomic, maxTimeoutSeconds}. Pay only this accept. null on a refusal."],
+  ["meaning", "The sentence at the top of this page, word for word, in every answer."],
+  ["evaluatedAt", `ISO time of the evaluation; on a verdict it equals issuedAt. A verdict expires ${VERDICT_TTL_MINUTES} minutes after issuedAt.`],
+];
+
+const BESIDE_PREFLIGHT: Array<[string, string]> = [
+  ["resource", "The identity the answer is filed under: the URL normalized, without a trailing slash and with the query sorted."],
+  ["probedUrl", "The URL that was requested: as you gave it, trailing slash and query kept."],
+  ["method", "The method that was checked. Without one in the request, GET and POST are tried."],
+  ["granted, decision, alerts", "Legacy fields kept for older clients. They are not authoritative and can disagree with preflight: the answer is preflight.result."],
 ];
 
 const REFUSALS: Array<[string, string, string]> = [
-  ["422", "no_payable_challenge, arc_mainnet_not_offered, arc_quote_unavailable", "Carries resource, method and a preflight with result block. Do not pay."],
-  ["502", "endpoint_unreachable", "Carries a preflight with result block. Do not pay."],
-  ["400", "resource_*, method_unsupported, budget_invalid, body_invalid, resource_credentials_unsupported", "No preflight: fix the input. Not a verdict."],
-  ["429", "rate_limited", "No preflight: retry later. Not a verdict."],
-  ["503", "unavailable", "No preflight: Veyra could not check. That is not a pass."],
+  ["422", "no_payable_challenge, arc_mainnet_not_offered, arc_quote_unavailable", "{error, resource, probedUrl, method, preflight}. preflight.result is block, offer is null, notes is empty, and every condition after the one that tripped is not_reported (precondition_failed). Do not pay."],
+  ["502", "endpoint_unreachable", `The same body: endpoint_unreachable tripped, the rest not_reported. ${BRAND.name} could not reach the seller; that is a block, not ${BRAND.name} being unavailable. Do not pay.`],
+  ["400", "resource_required, resource_not_a_url, resource_scheme_unsupported, resource_credentials_unsupported, method_unsupported, budget_invalid, body_invalid", "{error} only, no preflight: fix the input. Not a verdict."],
+  ["429", "rate_limited", "{error} only, no preflight: retry later. Not a verdict."],
+  ["503", "unavailable", "{error} only, no preflight: Veyra could not check. That is not a pass."],
 ];
 
 export default function DevelopersPage() {
@@ -105,26 +131,32 @@ export default function DevelopersPage() {
             <p className="ins-version-note" role="note">
               <span className="ins-label">Version</span>
               Install it pinned: <code>{GUARD_INSTALL}</code>. Until {GUARD_MIN_VERSION} is on npm that install fails
-              rather than resolve an older release. Do not use 0.1.0: it returns the seller&rsquo;s 402 unfiltered and
-              treats refusals as &ldquo;Veyra unavailable&rdquo;, so with <code>onVeyraUnavailable: &quot;allow&quot;</code>{" "}
-              a refusal lets the seller&rsquo;s raw 402 through.
+              rather than resolve an older release. Do not use 0.1.0 (or 0.0.0-stage): it returns the seller&rsquo;s
+              402 unfiltered and treats refusals as &ldquo;Veyra unavailable&rdquo;, so with{" "}
+              <code>onVeyraUnavailable: &quot;allow&quot;</code> a refusal lets the seller&rsquo;s raw 402 through.
             </p>
             <h3>What blocks</h3>
             <p>
-              Any tripped condition, and any refusal from the preflight (a 4xx answer other than 429 or a security-check page). With the default{" "}
-              <code>onVeyraUnavailable: &quot;block&quot;</code> it also blocks when Veyra cannot be reached: a network
-              error, a timeout, a 5xx, a 429 or a security-check page.
+              Any tripped condition, and any refusal from the preflight: a 4xx answer other than 429 or a
+              security-check page, or a 5xx whose JSON body carries a block preflight (502{" "}
+              <code>endpoint_unreachable</code>). With the default <code>onVeyraUnavailable: &quot;block&quot;</code> it
+              also blocks when Veyra cannot be reached: a network error, a timeout, any other 5xx, a 429 or a
+              security-check page.
             </p>
             <h3>What &ldquo;allow&rdquo; means</h3>
             <p>
               <code>onVeyraUnavailable: &quot;allow&quot;</code> is fail-open: only when Veyra is unavailable, the
-              seller&rsquo;s raw 402 is passed through unchecked. A refusal still blocks.
+              seller&rsquo;s raw 402 is passed through unchecked. A refusal still blocks, including 502{" "}
+              <code>endpoint_unreachable</code> with its block preflight.
             </p>
             <h3>The filtered 402</h3>
             <p>
               From version {GUARD_MIN_VERSION}, on a pass the guard hands your client a rebuilt 402 that holds only the
-              accept the preflight evaluated (<code>preflight.offer</code>): same scheme, network, asset, payee and
-              amount. If no accept matches, it blocks with <code>challenge_mismatch</code>.
+              accept the preflight evaluated (<code>preflight.offer</code>), in the PAYMENT-REQUIRED header and in the
+              body: same scheme, network, asset, payee and amount, and every amount the accept states (
+              <code>amount</code> and <code>maxAmountRequired</code>) must be that amount. If no accept matches, it
+              blocks with <code>challenge_mismatch</code>. If a PAYMENT-REQUIRED header cannot be read, it blocks with{" "}
+              <code>challenge_unreadable</code> and never passes that header on.
             </p>
           </div>
           <CodeBlock code={npm.code} language={npm.language} label="veyra-trust-guard example" />
@@ -171,7 +203,9 @@ export default function DevelopersPage() {
                 <tr key={code}>
                   <td>{index + 1}</td>
                   <td>
-                    <code>{code}</code>
+                    <code>
+                      <Breakable text={code} />
+                    </code>
                   </td>
                   <td>{CONDITION_SENTENCE[code]}</td>
                 </tr>
@@ -180,26 +214,63 @@ export default function DevelopersPage() {
           </table>
         </div>
         <p className="ins-fine">
+          {CONTRACT_BLOCKING_CODES.length} conditions today, and the list can grow: read <code>checks.length</code>.
           An older server may not send <code>checks</code>; then read <code>blocking</code> and <code>result</code>,
           and treat the payee comparisons as not reported.
         </p>
+
+        <h3 className="ins-subhead">Check statuses</h3>
+        <dl className="ins-defs">
+          {CHECK_STATUSES.map((status) => (
+            <div key={status}>
+              <dt>{status}</dt>
+              <dd>{STATUS_DETAIL[status]}</dd>
+            </div>
+          ))}
+        </dl>
 
         <h3 className="ins-subhead">Why a condition is not reported</h3>
         <dl className="ins-defs">
           {NOT_REPORTED_REASONS.map((reason) => (
             <div key={reason}>
               <dt>{reason}</dt>
-              <dd>{REASON_LABEL[reason]}</dd>
+              <dd>
+                {REASON_DETAIL[reason]}
+                <span className="ins-cell-sub">In a readout: &ldquo;{REASON_LABEL[reason]}&rdquo;</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+
+        <h3 className="ins-subhead">Note codes</h3>
+        <dl className="ins-defs">
+          {PUBLISHED_PREFLIGHT_NOTE_CODES.map((code) => (
+            <div key={code}>
+              <dt>{code}</dt>
+              <dd>{NOTE_DETAIL[code]}</dd>
             </div>
           ))}
         </dl>
 
         <h3 className="ins-subhead">Reference sources</h3>
         <dl className="ins-defs">
-          {REFERENCE_SOURCES.map((source) => (
+          {PUBLISHED_REFERENCE_SOURCES.map((source) => (
             <div key={source}>
               <dt>{source}</dt>
-              <dd>{referenceSourceLabel(source)}</dd>
+              <dd>
+                {SOURCE_DETAIL[source]}
+                <span className="ins-cell-sub">In a readout: &ldquo;{referenceSourceLabel(source)}&rdquo;</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+
+        <h3 className="ins-subhead">Next to preflight</h3>
+        <dl className="ins-defs">
+          {BESIDE_PREFLIGHT.map(([field, text]) => (
+            <div key={field}>
+              <dt>{field}</dt>
+              <dd>{text}</dd>
             </div>
           ))}
         </dl>

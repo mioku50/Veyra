@@ -39,7 +39,11 @@ import {
   PASS_DOES_NOT_MEAN,
   PREFLIGHT_MEANING,
   PROBED_AS_GIVEN,
+  REASON_DETAIL,
   REASON_LABEL,
+  NOTE_DETAIL,
+  SOURCE_DETAIL,
+  STATUS_DETAIL,
   TRIPPED_SENTENCE,
   evaluatedLine,
   friendlyVerdictError,
@@ -70,9 +74,11 @@ import {
   sincePriorIsLowerBound,
 } from "../components/instrument/state-view.ts";
 import {
+  PREFLIGHT_CHECK_SCHEMA,
   PREFLIGHT_MEANING_SENTENCE,
   PUBLISHED_NOT_REPORTED_REASONS,
   PUBLISHED_PREFLIGHT_CODES,
+  PUBLISHED_PREFLIGHT_NOTE_CODES,
   PUBLISHED_REFERENCE_SOURCES,
 } from "../lib/x402/trust-api/preflight-schema.ts";
 import {
@@ -454,7 +460,10 @@ assert.equal(payeeStatus(contractPass), "same", "same only when a clear check ca
 const contractPayee = measurementRows(contractPass, null).find((row) => row.key === "payee");
 assert.equal(contractPayee?.result, "✓ same");
 assert.equal(contractPayee?.comparedSub, "Catalogue payee: same · Last saved check: no saved check to compare with");
-assert.match(measurementRows(contractPass, null).find((row) => row.key === "network")?.measuredSub ?? "", /1 Arc USDC offer/);
+assert.match(measurementRows(contractPass, null).find((row) => row.key === "network")?.measuredSub ?? "", /1 Arc Mainnet offer/);
+// multiple_arc_offers counts every Arc Mainnet offer, any asset or scheme, so the row does not say USDC there.
+assert.equal(measurementRows(contractPass, null).find((row) => row.key === "network")?.compared, "One Arc Mainnet offer");
+assert(!/Arc USDC offer/.test(measurementRows(contractPass, null).find((row) => row.key === "network")?.measuredSub ?? ""));
 assert(verdictSentences(contractPass).some((line) => line.includes("matches the catalogue listing")));
 
 // A clear payee check without a reference does not say "same".
@@ -685,10 +694,15 @@ assert.equal(NOT_REPORTED_REASONS, PUBLISHED_NOT_REPORTED_REASONS, "the reader u
 assert.equal(PREFLIGHT_MEANING, PREFLIGHT_MEANING_SENTENCE, "the readout uses the API's meaning sentence itself, not a copy");
 assert.deepEqual([...CONTRACT_BLOCKING_CODES], [...PREFLIGHT_BLOCKING_CODES], "the UI's condition list is the API's, in order");
 assert.equal(PREFLIGHT_MEANING, PREFLIGHT_PASS_DISCLAIMER, "the UI says what pass means in the API's words");
-// Words for every code, reason and source the API publishes, and none it does not.
+// Words for every code, reason, note, status and source the API publishes, and none it does not.
 assert.deepEqual(Object.keys(CONDITION_SENTENCE).sort(), [...PUBLISHED_PREFLIGHT_CODES].sort());
 assert.deepEqual(Object.keys(TRIPPED_SENTENCE).sort(), [...PUBLISHED_PREFLIGHT_CODES].sort());
+assert.deepEqual(Object.keys(REASON_DETAIL).sort(), [...PUBLISHED_NOT_REPORTED_REASONS].sort());
 assert.deepEqual(Object.keys(REASON_LABEL).filter((key) => key !== LEGACY_NOT_REPORTED).sort(), [...PUBLISHED_NOT_REPORTED_REASONS].sort());
+assert.deepEqual(Object.keys(NOTE_DETAIL).sort(), [...PUBLISHED_PREFLIGHT_NOTE_CODES].sort());
+assert.deepEqual(Object.keys(STATUS_DETAIL), [...PREFLIGHT_CHECK_SCHEMA.properties.status.enum]);
+assert.deepEqual(Object.keys(SOURCE_DETAIL).sort(), [...PUBLISHED_REFERENCE_SOURCES].sort());
+assert.match(SOURCE_DETAIL.x402_endpoint_observations, /No longer produced/, "the retired source is said to be retired");
 for (const source of PUBLISHED_REFERENCE_SOURCES) assert.notEqual(referenceSourceLabel(source), source.replaceAll("_", " "), `${source} has a label`);
 
 const LIVE = "0x" + "1f3a".repeat(10);
@@ -1066,3 +1080,49 @@ assert(!listingPage.includes("canCheckLive") && !listingPage.includes("normalize
 assert(listingPage.includes("resource={listing.resource}"));
 
 console.log("[instrument-ui-test] passed: the readout names the URL probed and where the answer is filed; trailing-slash listings are checked live");
+
+/* ── Copy as the safety branch ships it ── */
+// multiple_arc_offers counts every Arc Mainnet offer in the header and the body.
+assert.equal(CONDITION_SENTENCE.multiple_arc_offers,
+  "The challenge (PAYMENT-REQUIRED header and body together) must carry exactly one Arc Mainnet offer that Veyra can read, so there is one payee and one price.");
+assert.equal(TRIPPED_SENTENCE.multiple_arc_offers,
+  "The challenge carries more than one Arc Mainnet offer, or one that Veyra cannot read, so the payee or the price is ambiguous.");
+
+// /developers: the guard text as the guard 0.2.0 README ships it, and a field reference from the API's lists.
+for (const text of [
+  "a 5xx whose JSON body carries a block preflight (502",
+  "any other 5xx, a 429 or a",
+  "A refusal still blocks, including 502",
+  "in the PAYMENT-REQUIRED header and in the",
+  "every amount the accept states (",
+  "<code>amount</code> and <code>maxAmountRequired</code>) must be that amount",
+  "blocks with <code>challenge_mismatch</code>. If a PAYMENT-REQUIRED header cannot be read, it blocks with",
+  "<code>challenge_unreadable</code> and never passes that header on.",
+  "Do not use 0.1.0 (or 0.0.0-stage)",
+]) {
+  assert(developersPage.includes(text), `/developers says: ${text}`);
+}
+for (const list of ["PREFLIGHT_CHECK_SCHEMA.properties.status.enum", "PUBLISHED_PREFLIGHT_NOTE_CODES.map", "PUBLISHED_REFERENCE_SOURCES.map"]) {
+  assert(developersPage.includes(list), `the field reference lists ${list} from the API's schema`);
+}
+assert(!/const REFERENCE_SOURCES = \[/.test(developersPage), "no local copy of the reference sources");
+assert(developersPage.includes("TRUST_API_VERDICT_TTL_SECONDS / 60"), "the expiry comes from the API's TTL");
+assert(developersPage.includes("{error, resource, probedUrl, method, preflight}"), "the refusal body names every field http.ts sends");
+assert(developersPage.includes("offer is null, notes is empty"), "a refusal preflight has no offer and no notes");
+assert(developersPage.includes('["probedUrl", "The URL that was requested'), "probedUrl is explained next to resource");
+assert(/\{CONTRACT_BLOCKING_CODES\.length\} conditions today/.test(developersPage), "the count of conditions is derived");
+
+// The footer and the npm tab name the guard release with the filtered 402.
+assert(footer.includes("veyra-trust-guard ${GUARD_MIN_VERSION} or later on npm"), "the footer names the guard version");
+assert.equal(npmSnippet.eyebrow, "npm · veyra-trust-guard 0.2.0 or later");
+assert(npmSnippet.note?.includes("in the header and in the body"), "the npm tab says both channels are filtered");
+// The package the site points to is that release or later, and the README installs the same pin.
+const guardPackage = JSON.parse(read("sdk/x402-guard/package.json")) as { name: string; version: string };
+assert.equal(guardPackage.name, "veyra-trust-guard");
+const [gMajor, gMinor, gPatch] = guardPackage.version.split(".").map(Number);
+const [mMajor, mMinor, mPatch] = GUARD_MIN_VERSION.split(".").map(Number);
+assert(gMajor === mMajor && (gMinor > mMinor || (gMinor === mMinor && gPatch >= mPatch)),
+  `sdk/x402-guard ${guardPackage.version} satisfies ^${GUARD_MIN_VERSION}`);
+assert(read("README.md").includes(`npm install veyra-trust-guard@^${GUARD_MIN_VERSION}`), "the README installs the same pinned guard");
+
+console.log("[instrument-ui-test] passed: multiple_arc_offers words, /developers guard text and schema-driven field reference, guard version in the footer and the npm tab");

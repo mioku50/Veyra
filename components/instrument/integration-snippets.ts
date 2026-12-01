@@ -57,10 +57,10 @@ export const INTEGRATION_SNIPPETS: readonly IntegrationSnippet[] = [
   {
     id: "npm",
     tab: "npm guard",
-    eyebrow: "npm · veyra-trust-guard",
+    eyebrow: `npm · veyra-trust-guard ${GUARD_MIN_VERSION} or later`,
     title: "Stop on a block before signing",
     body: "Wraps fetch. On an HTTP 402 it asks Veyra first and throws VeyraBlockedError before your x402 client signs when the preflight blocks or refuses, or when Veyra cannot be reached (the default).",
-    note: `From version ${GUARD_MIN_VERSION}, on a pass it hands your client only the accept the preflight evaluated. ${GUARD_OLD_VERSION_WARNING}`,
+    note: `From version ${GUARD_MIN_VERSION}, on a pass it hands your client a 402 that holds only the accept the preflight evaluated, in the header and in the body. ${GUARD_OLD_VERSION_WARNING}`,
     language: "typescript",
     code: [
       `// ${GUARD_INSTALL}`,

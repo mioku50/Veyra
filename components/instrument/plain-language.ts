@@ -14,7 +14,7 @@
  * published preflight schema), plus types, so the node tests load it directly
  * and a client component can use it.
  *
- * The condition, reason and reference-source tables are checked against
+ * The condition, reason, note and reference-source tables are checked against
  * the API's types at compile time (`satisfies`): a code the API adds without
  * words here fails the typecheck instead of printing a raw code.
  */
@@ -22,7 +22,9 @@
 import { BRAND } from "../../lib/brand.ts";
 import type {
   PreflightBlockingCode,
+  PreflightCheckStatus,
   PreflightNotReportedReason,
+  PreflightNoteCode,
   PreflightReferenceSource,
 } from "../../lib/x402/trust-api/preflight.ts";
 import { PREFLIGHT_MEANING_SENTENCE } from "../../lib/x402/trust-api/preflight-schema.ts";
@@ -76,7 +78,8 @@ export const CONDITION_SENTENCE: Record<string, string> = {
   challenge_unparseable: "The 402 challenge must be a readable x402 offer.",
   critical_failure: "The probe must not hit a critical protocol failure.",
   arc_mainnet_usdc_missing: "The offer must include USDC on Arc Mainnet (eip155:5042).",
-  multiple_arc_offers: "The challenge must carry exactly one Arc USDC offer, so there is one payee and one price.",
+  multiple_arc_offers:
+    `The challenge (PAYMENT-REQUIRED header and body together) must carry exactly one Arc Mainnet offer that ${BRAND.name} can read, so there is one payee and one price.`,
   over_budget: "The quoted price must be within your budget.",
   payto_differs_from_catalog: "The live payee must match the payee in the catalogue listing.",
   payto_differs_from_last_check: "The live payee must match the payee from Veyra's last saved check.",
@@ -89,13 +92,14 @@ export const TRIPPED_SENTENCE: Record<string, string> = {
   challenge_unparseable: "The 402 challenge could not be read as an x402 offer.",
   critical_failure: "The probe hit a critical protocol failure.",
   arc_mainnet_usdc_missing: "There is no usable USDC offer on Arc Mainnet.",
-  multiple_arc_offers: "The challenge carries more than one Arc USDC offer, so the payee or the price is ambiguous.",
+  multiple_arc_offers:
+    `The challenge carries more than one Arc Mainnet offer, or one that ${BRAND.name} cannot read, so the payee or the price is ambiguous.`,
   over_budget: "The quoted price is above your budget.",
   payto_differs_from_catalog: "The live payee is not the payee in the catalogue listing.",
   payto_differs_from_last_check: "The live payee is not the payee Veyra saw at its last saved check.",
 } satisfies Record<PreflightBlockingCode, string>;
 
-/** Why a condition was not measured. */
+/** Why a condition was not measured: the short label a readout cell shows. */
 export const REASON_LABEL: Record<string, string> = {
   no_catalog_reference: "no catalogue payee to compare with",
   no_saved_check: "no saved check to compare with",
@@ -105,6 +109,30 @@ export const REASON_LABEL: Record<string, string> = {
   not_applicable: "not applicable",
   [LEGACY_NOT_REPORTED]: "not reported by the API",
 } satisfies Record<PreflightNotReportedReason | typeof LEGACY_NOT_REPORTED, string>;
+
+/** Why a condition was not measured, in full: the field reference on
+ *  /developers, in the terms lib/x402/trust-api/preflight.ts documents. */
+export const REASON_DETAIL: Record<string, string> = {
+  no_catalog_reference: "The endpoint has no catalogue listing with a payee, so the live payee was not compared with one.",
+  no_saved_check: `No saved ${BRAND.name} check of the endpoint (arc_offer_checks) has a live payee to compare with.`,
+  reference_unavailable: "The catalogue or saved-check lookup failed or timed out, so that payee comparison was not made.",
+  precondition_failed: "An earlier condition tripped, so this one could not be measured.",
+  price_unknown: "The empty probe was quoted 0: the endpoint prices each request, so the budget was not compared.",
+  not_applicable: "The condition does not apply to this answer's scope (a testnet clearance, not Arc Mainnet).",
+} satisfies Record<PreflightNotReportedReason, string>;
+
+/** What each note code says. Notes never block on their own. */
+export const NOTE_DETAIL: Record<string, string> = {
+  missing_input_schema: "Neither the challenge nor the catalogue declares an input schema.",
+  missing_output_schema: "Neither the challenge nor the catalogue declares an output schema.",
+  provider_undocumented: "No provider documentation URL is declared.",
+  price_changed: "The price differs from the last saved check (meta: previousPriceUsdc, currentPriceUsdc).",
+  no_reputation_data: `${BRAND.name} has no history of this counterparty yet.`,
+  no_catalog_reference: "No catalogue listing with a payee, so that payee comparison was not made.",
+  no_saved_check: "No saved check with a live payee, so that payee comparison was not made.",
+  reference_unavailable: "A payee reference could not be read, so that comparison was not made.",
+  price_not_quoted: "The empty probe was quoted no price, so the budget was not compared.",
+} satisfies Record<PreflightNoteCode, string>;
 
 export const STATUS_LABEL: Record<ConditionStatus, string> = {
   clear: "clear",
@@ -118,6 +146,13 @@ export const LEGEND = {
   not_reported: "not measured on this check; the cell says why. It is not a pass of that condition.",
 } as const;
 
+/** The statuses in the API's terms, for the field reference on /developers. */
+export const STATUS_DETAIL: Record<string, string> = {
+  clear: "Evaluated, and it did not trip.",
+  tripped: "Evaluated, and it stops the payment. The code is also in blocking[].",
+  not_reported: "Not measured on this check; reason says why. It is not a pass of that condition.",
+} satisfies Record<PreflightCheckStatus, string>;
+
 const REFERENCE_SOURCE: Record<string, string> = {
   arc_offer_index: "catalogue listing",
   arc_offer_checks: "last saved check",
@@ -125,6 +160,15 @@ const REFERENCE_SOURCE: Record<string, string> = {
   x402_endpoint_observations: "earlier observation",
   caller_budget: "your budget",
   arc_mainnet: "Arc Mainnet USDC",
+} satisfies Record<PreflightReferenceSource, string>;
+
+/** What each reference source is, for the field reference on /developers. */
+export const SOURCE_DETAIL: Record<string, string> = {
+  arc_offer_index: "The catalogue: the payee the listing names in the 7-day Arc index.",
+  arc_offer_checks: "The saved scheduled checks: the live payee the last one saw.",
+  x402_endpoint_observations: "No longer produced; it stays listed so older answers still read.",
+  caller_budget: "Your budgetUsdc, compared with the quoted price.",
+  arc_mainnet: "USDC on Arc Mainnet (eip155:5042), the asset an offer must use.",
 } satisfies Record<PreflightReferenceSource, string>;
 
 export function referenceSourceLabel(source: string): string {
@@ -306,9 +350,10 @@ export function measurementRows(view: ReadoutView, budgetUsdc: number | null): M
     measured: network ?? DASH,
     measuredSub: [
       network === "eip155:5042" ? "Arc Mainnet · USDC" : null,
-      offers !== null ? `${offers} Arc USDC ${offers === 1 ? "offer" : "offers"}` : null,
+      // multiple_arc_offers counts every Arc Mainnet offer in the 402, any asset or scheme.
+      offers !== null ? `${offers} Arc Mainnet ${offers === 1 ? "offer" : "offers"}` : null,
     ].filter(Boolean).join(" · ") || null,
-    compared: offersCheck ? "One Arc Mainnet USDC offer" : "Arc Mainnet USDC option required",
+    compared: offersCheck ? "One Arc Mainnet offer" : "Arc Mainnet USDC option required",
     comparedSub: null,
     tone: networkTone,
     result: RESULT_TEXT[networkTone],

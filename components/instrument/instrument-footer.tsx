@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { BRAND } from "@/lib/brand";
 import { VEYRA_IDENTITY, shortHash } from "./identity";
+import { GUARD_MIN_VERSION } from "./integration-snippets";
 
 const PRODUCT_LINKS = [
   { href: "/#check", label: "Free check" },
@@ -19,7 +20,8 @@ const DEVELOPER_LINKS = [
   { href: "/openapi/veyra-arc-trust-api.json", label: "OpenAPI" },
   { href: "/llms.txt", label: "llms.txt" },
   { href: "/state.json", label: "State of Arc x402 as JSON" },
-  { href: "https://www.npmjs.com/package/veyra-trust-guard", label: "veyra-trust-guard on npm" },
+  // npm still serves 0.1.0 as latest until the owner publishes the fixed release.
+  { href: "https://www.npmjs.com/package/veyra-trust-guard", label: `veyra-trust-guard ${GUARD_MIN_VERSION} or later on npm` },
   { href: "https://github.com/mioku50/Veyra", label: "Source on GitHub · Apache-2.0" },
 ] as const;
 
