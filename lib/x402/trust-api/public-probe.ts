@@ -149,7 +149,10 @@ export function arcOffersIn(
 }
 
 export async function readPublicArcChallenge(input: {
+  /** The normalized resource: its catalogue method is looked up by it. */
   resource: string;
+  /** The URL to request, as given (see probeTargetUrl). Defaults to `resource`. */
+  target?: string;
   method?: unknown;
   lookupMethod?: (resource: string) => Promise<ProbeMethod | null>;
   fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
@@ -161,7 +164,8 @@ export async function readPublicArcChallenge(input: {
   /** Every Arc mainnet accept in the 402 that was read, header and body alike (see arcOffersIn). */
   arcOffers: ArcOfferInput[];
 }> {
-  if (!input.resource.startsWith("https://")) {
+  const target = input.target ?? input.resource;
+  if (!input.resource.startsWith("https://") || !target.startsWith("https://")) {
     throw new TrustApiError("resource_scheme_unsupported", 400, "Use an HTTPS resource URL.");
   }
   const explicit = input.method !== undefined && input.method !== null;
@@ -183,7 +187,7 @@ export async function readPublicArcChallenge(input: {
   /* Arc accepts that were there but could not be evaluated, so a refusal can say so. */
   const unscored: ArcOfferInput[] = [];
   for (const method of methods) {
-    const challenge = await readX402Challenge(input.resource, method, input.fetchImpl);
+    const challenge = await readX402Challenge(target, method, input.fetchImpl);
     reachable ||= challenge.httpStatus !== null;
     lastStatus = challenge.httpStatus ?? lastStatus;
     if (challenge.httpStatus !== 402) continue;
@@ -197,7 +201,7 @@ export async function readPublicArcChallenge(input: {
     unscored.push(...arcOffersIn(challenge.channels, { unreadableChannels: false }));
   }
   const evaluatedAt = (input.now ?? new Date()).toISOString();
-  const context = { resource: input.resource, method: preferred };
+  const context = { resource: input.resource, probedUrl: target, method: preferred };
   if (!reachable) {
     throw new TrustApiError("endpoint_unreachable", 502, "The endpoint did not answer.", {
       ...context,

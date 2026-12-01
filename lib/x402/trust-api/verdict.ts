@@ -45,6 +45,7 @@ import {
   expectationFromAccept,
   normalizeResourceUrl,
   parseProbeMethod,
+  probeTargetUrl,
   readAccept,
   readX402Challenge,
   resourceKeyFor,
@@ -81,6 +82,8 @@ export type TrustApiVerdict = {
   probeVersion: typeof X402_PROBE_VERSION;
   policyVersion: string;
   resource: string;
+  /** The URL that was requested: the resource as given, trailing slash and query kept. */
+  probedUrl: string;
   resourceKey: string;
   method: ProbeMethod;
   baseline: ExpectationBaseline;
@@ -436,6 +439,11 @@ export async function computeTrustApiVerdict(input: {
   arcIndexReference?: ArcIndexReference | ArcIndexReferences;
 }): Promise<TrustApiVerdict> {
   const resource = normalizeResourceUrl(input.resource);
+  /* What is fetched: the URL as given, its trailing slash and query kept.
+     `resource` is the identity evidence is filed under, and drops both; but a
+     server can answer "/quote/" and "/quote" with different terms, or
+     redirect one to the other, and a redirect is refused. */
+  const probedUrl = probeTargetUrl(input.resource);
   const capability = typeof input.capability === "string" && input.capability.trim()
     ? input.capability.trim().slice(0, 64)
     : "unspecified";
@@ -450,13 +458,17 @@ export async function computeTrustApiVerdict(input: {
   const issuedAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + TRUST_API_VERDICT_TTL_SECONDS * 1000).toISOString();
   const publicChallenge = input.publicArc ? await readPublicArcChallenge({
-    resource, method: input.method, lookupMethod: input.catalogueMethod, fetchImpl: input.probeFetchImpl, now,
+    resource, target: probedUrl, method: input.method, lookupMethod: input.catalogueMethod, fetchImpl: input.probeFetchImpl, now,
   }) : null;
   /* The signed clearance runs on testnets; Arc mainnet payee references and
      the Arc offer conditions do not apply to it. */
   const scope = publicChallenge ? "public_arc" as const : "testnet_clearance" as const;
   const method = publicChallenge?.method ?? parseProbeMethod(input.method);
   const resourceKey = resourceKeyFor(method, resource);
+  /* The Arc index keys a listing by its URL as listed, trailing slash kept,
+     so the catalogue row and the saved checks are looked up by the URL that
+     was probed. */
+  const indexKey = resourceKeyFor(method, probedUrl);
 
   const historyPromise = loadEndpointObservations(resourceKey, ENDPOINT_HISTORY_LIMIT, publicChallenge ? {
     network: ARC_MAINNET_NETWORK, asset: ARC_MAINNET_USDC_ADDRESS,
@@ -469,7 +481,7 @@ export async function computeTrustApiVerdict(input: {
     ? Promise.resolve(isReferences(input.arcIndexReference)
       ? input.arcIndexReference
       : referencesFromLegacy(input.arcIndexReference))
-    : publicChallenge ? loadArcIndexReference(resourceKey) : Promise.resolve(noReferences);
+    : publicChallenge ? loadArcIndexReference(indexKey) : Promise.resolve(noReferences);
   const [history, arcIndexReference] = await Promise.all([historyPromise, arcIndexPromise]);
   const lastObservation = (publicChallenge
     ? history.find((row) => row.observed_pay_to && isAddress(row.observed_pay_to) && row.observed_price_usdc !== null)
@@ -540,7 +552,7 @@ export async function computeTrustApiVerdict(input: {
     if (publicChallenge) {
       baselineAccept = publicChallenge.accept;
     } else {
-      const bootstrap = await readX402Challenge(resource, method, input.probeFetchImpl);
+      const bootstrap = await readX402Challenge(probedUrl, method, input.probeFetchImpl);
       baselineAccept = selectBaselineAccept(bootstrap.accepts);
       bootstrapDocsUrl = bootstrap.docsUrl;
     }
@@ -552,7 +564,7 @@ export async function computeTrustApiVerdict(input: {
     const probe = await probeX402Resource(
       expectationFromAccept({
         candidateId: `direct:${resourceKey.slice(0, 16)}`,
-        resource,
+        resource: probedUrl,
         method,
         accept: baselineAccept ?? {
           scheme: "exact", network: "", asset: "", payTo: zeroAddress,
@@ -573,13 +585,13 @@ export async function computeTrustApiVerdict(input: {
       probe.reachable
         ? "The endpoint published no payment option Veyra can evaluate."
         : "The endpoint did not answer.",
-      { resource, method, preflight: refusalPreflight(probe, baselineAccept?.payTo ?? null, baselineAccept?.network ?? null) },
+      { resource, probedUrl, method, preflight: refusalPreflight(probe, baselineAccept?.payTo ?? null, baselineAccept?.network ?? null) },
     );
   }
 
   const expectation = expectationFromAccept({
     candidateId: publicCandidateId,
-    resource,
+    resource: probedUrl,
     method,
     accept: baselineAccept,
     docsUrl: bootstrapDocsUrl,
@@ -613,7 +625,7 @@ export async function computeTrustApiVerdict(input: {
   if (publicChallenge && (!probe.observedPayTo || probe.observedPriceUsdc === null)) {
     throw new TrustApiError(probe.reachable ? "arc_quote_unavailable" : "endpoint_unreachable",
       probe.reachable ? 422 : 502, "The live Arc mainnet offer could not be confirmed.",
-      { resource, method, preflight: refusalPreflight(probe, null, ARC_MAINNET_NETWORK) });
+      { resource, probedUrl, method, preflight: refusalPreflight(probe, null, ARC_MAINNET_NETWORK) });
   }
 
   const evidence = history.length > 0
@@ -765,6 +777,7 @@ export async function computeTrustApiVerdict(input: {
     probeVersion: X402_PROBE_VERSION,
     policyVersion: TRUST_POLICY_VERSION,
     resource,
+    probedUrl,
     resourceKey,
     method,
     baseline,

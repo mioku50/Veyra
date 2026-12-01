@@ -153,6 +153,7 @@ export const REFUSAL_WITH_PREFLIGHT_SCHEMA = {
       required: ["code", "message"],
     },
     resource: { type: ["string", "null"] },
+    probedUrl: { type: "string", description: "The URL that was requested, trailing slash and query as given." },
     method: { type: ["string", "null"] },
     preflight: VERDICT_PREFLIGHT_SCHEMA,
   },

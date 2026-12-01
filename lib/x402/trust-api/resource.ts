@@ -26,12 +26,15 @@ export type TrustApiErrorContext = {
   /** The preflight a refusal about the seller carries; absent on input errors. */
   preflight?: VerdictPreflight;
   resource?: string;
+  /** The URL that was requested, when it differs in form from `resource`. */
+  probedUrl?: string;
   method?: ProbeMethod;
 };
 
 export class TrustApiError extends Error {
   public readonly preflight?: VerdictPreflight;
   public readonly resource?: string;
+  public readonly probedUrl?: string;
   public readonly method?: ProbeMethod;
 
   constructor(
@@ -44,6 +47,7 @@ export class TrustApiError extends Error {
     this.name = "TrustApiError";
     this.preflight = context.preflight;
     this.resource = context.resource;
+    this.probedUrl = context.probedUrl;
     this.method = context.method;
   }
 }
@@ -83,6 +87,24 @@ export function normalizeResourceUrl(raw: unknown): string {
   }
   url.searchParams.sort();
   return url.toString();
+}
+
+/**
+ * The URL a probe requests: the resource as the caller wrote it, validated as
+ * normalizeResourceUrl validates it (http or https, no user:password, the
+ * same errors), with the host lowercased and the fragment and default port
+ * dropped, but the path and query exactly as given.
+ *
+ * normalizeResourceUrl is an identity for evidence. It drops a trailing slash
+ * and sorts the query, and a probe of that form can reach a different
+ * endpoint than the one an agent is about to pay, or none at all when the
+ * server redirects between the two forms.
+ */
+export function probeTargetUrl(raw: unknown): string {
+  normalizeResourceUrl(raw);
+  const url = new URL(String(raw).trim());
+  url.hash = "";
+  return url.href;
 }
 
 export function resourceKeyFor(method: ProbeMethod, normalizedUrl: string): string {

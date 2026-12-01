@@ -21,7 +21,7 @@ import { TRUST_API_PRICING } from "./pricing.ts";
 export const TRUST_API_CATALOG_UPDATED_AT = "2026-12-01T00:00:00.000Z";
 
 /** SHA-256 of the canonical JSON of catalogContentForHash(catalog). */
-export const TRUST_API_CATALOG_CONTENT_SHA256 = "62d8e14f9da7e5bbc27f262449080e196e50878f4bd246e430e8a2c4d7e0afb8";
+export const TRUST_API_CATALOG_CONTENT_SHA256 = "e98eb19d4678051dc169e8471e8336c8486d77584e8d6ada6c6eb3f17cd86523";
 
 /**
  * The part of the catalogue that lastUpdated vouches for: per item its path,

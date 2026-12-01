@@ -23,7 +23,7 @@ import {
 import { acceptPriceAtomic, readAcceptAmount } from "../lib/providers/x402-probe.ts";
 import { publicVerdict } from "../lib/x402/trust-api/http.ts";
 import { isArcMainnetNetwork } from "../lib/x402/trust-api/public-probe.ts";
-import { readAccept, resourceKeyFor, TrustApiError } from "../lib/x402/trust-api/resource.ts";
+import { probeTargetUrl, readAccept, resourceKeyFor, TrustApiError } from "../lib/x402/trust-api/resource.ts";
 import { computeTrustApiVerdict } from "../lib/x402/trust-api/verdict.ts";
 
 const payToA = "0x1111111111111111111111111111111111111111";
@@ -735,6 +735,66 @@ test("payee references: missing, unreadable, and the public verdict's own observ
   } finally {
     setByoaClientForTesting(null);
   }
+});
+
+/* ---- the URL that is probed is the URL that was given ---- */
+
+test("a trailing slash and a query are probed as given, and the index is read by that URL", async () => {
+  const slashUrl = "https://seller.example.test/quote/";
+  const bareUrl = "https://seller.example.test/quote";
+  const requested: string[] = [];
+  /* The server answers the two paths with different payees. */
+  const serve = async (url: string) => {
+    requested.push(url);
+    return challenge402([arcAccept(url === slashUrl ? payToB : payToA, "100000")]);
+  };
+  const log: Array<{ table: string; filters: Filter[] }> = [];
+  setByoaClientForTesting(fakeDb({}, log));
+  try {
+    const slash = await verdictFor(serve, { resource: slashUrl, arcIndexReference: undefined });
+    assert.deepEqual([...new Set(requested)], [slashUrl], "only the URL that was given is requested");
+    assert.equal(slash.payTo, payToB, "the payee is the one /quote/ answers with");
+    assert.equal(slash.preflight.offer?.payTo, payToB);
+    assert.equal(slash.probedUrl, slashUrl);
+    assert.equal(slash.resource, bareUrl, "resource stays the normalized identity");
+    assert.equal(slash.resourceKey, resourceKeyFor("GET", bareUrl));
+    const indexQuery = log.find((entry) => entry.table === "arc_offer_index");
+    assert.deepEqual(indexQuery?.filters.find((filter) => filter.column === "resource_key")?.value, resourceKeyFor("GET", slashUrl),
+      "the catalogue row is looked up under the key the index files it by, slash kept");
+    const checksQuery = log.find((entry) => entry.table === "arc_offer_checks");
+    assert.deepEqual(checksQuery?.filters.find((filter) => filter.column === "resource_key")?.value, resourceKeyFor("GET", slashUrl));
+
+    requested.length = 0;
+    const bare = await verdictFor(serve, { resource: bareUrl, arcIndexReference: undefined });
+    assert.deepEqual([...new Set(requested)], [bareUrl]);
+    assert.equal(bare.payTo, payToA);
+    assert.equal(bare.probedUrl, bareUrl);
+
+    requested.length = 0;
+    const query = await verdictFor(serve, { resource: "https://Seller.example.test:443/quote?b=2&a=1#frag", arcIndexReference: undefined });
+    assert.deepEqual([...new Set(requested)], ["https://seller.example.test/quote?b=2&a=1"], "query order kept; host case, default port and fragment dropped");
+    assert.equal(query.resource, "https://seller.example.test/quote?a=1&b=2");
+  } finally {
+    setByoaClientForTesting(null);
+  }
+
+  // A refusal names the URL it probed as well.
+  setByoaClientForTesting(fakeDb({}));
+  try {
+    await assert.rejects(verdictFor(async () => { throw new Error("connect ECONNREFUSED"); }, { resource: slashUrl }), (error: unknown) => {
+      assert(error instanceof TrustApiError);
+      assert.equal(error.code, "endpoint_unreachable");
+      assert.equal(error.resource, bareUrl);
+      assert.equal(error.probedUrl, slashUrl);
+      return true;
+    });
+  } finally {
+    setByoaClientForTesting(null);
+  }
+
+  // Credentials are still refused before anything is fetched.
+  assert.throws(() => probeTargetUrl("https://user:pass@seller.example.test/quote/"),
+    (error: unknown) => error instanceof TrustApiError && error.code === "resource_credentials_unsupported");
 });
 
 /* ---- an accept's amount, read the way x402 clients sign it ---- */

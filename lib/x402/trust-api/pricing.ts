@@ -90,6 +90,10 @@ export const TRUST_API_PRICING = {
           },
           method: { type: "string", enum: ["GET", "POST"] },
           network: { type: "string", enum: ["eip155:5042"] },
+          probedUrl: {
+            type: "string",
+            description: "The URL that was requested: the resource as given, with its trailing slash and query. `resource` is the normalized identity and can drop both.",
+          },
           preflight: VERDICT_PREFLIGHT_SCHEMA,
         },
         required: [...VERDICT_RESPONSE.required, "method", "network"],
