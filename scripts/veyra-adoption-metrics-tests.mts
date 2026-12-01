@@ -1,5 +1,6 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import assert from "node:assert/strict";
+import { VEYRA_ORIGIN } from "../lib/erc8004/veyra-registration.ts";
 import {
   makeAdoptionEvent,
   recordAdoptionEvent,
@@ -36,8 +37,22 @@ for (const event of ["mcp_verdict", "web_verdict", "paid_history"] as const) {
 
 assert.equal(verdictAdoptionChannel(new Headers()), "rest_verdict");
 assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "cli" })), "rest_verdict");
-assert.equal(verdictAdoptionChannel(new Headers({ "X-Veyra-Source": "web" })), "web_verdict");
-assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": " WEB " })), "web_verdict");
+// The site's own requests: the source header, read case-insensitively, plus the browser's word for it.
+assert.equal(verdictAdoptionChannel(new Headers({ "X-Veyra-Source": "web", "Sec-Fetch-Site": "same-origin" })), "web_verdict");
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": " WEB ", "sec-fetch-site": " Same-Origin " })), "web_verdict");
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "web", origin: VEYRA_ORIGIN })), "web_verdict");
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "web", origin: VEYRA_ORIGIN.toUpperCase() })), "web_verdict");
+// The source header alone is something any script can send: it stays a REST call.
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "web" })), "rest_verdict");
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "web", "sec-fetch-site": "cross-site" })), "rest_verdict");
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "web", "sec-fetch-site": "same-site" })), "rest_verdict");
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "web", origin: "https://example.com" })), "rest_verdict");
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "web", origin: `${VEYRA_ORIGIN}.example.com` })), "rest_verdict");
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "web", origin: "null" })), "rest_verdict");
+// Without the source header nothing changes: a same-origin call is still counted as REST.
+assert.equal(verdictAdoptionChannel(new Headers({ "sec-fetch-site": "same-origin", origin: VEYRA_ORIGIN })), "rest_verdict");
+// Another origin can be named, for a deployment that is not the production site.
+assert.equal(verdictAdoptionChannel(new Headers({ "x-veyra-source": "web", origin: "https://preview.example" }), "https://preview.example"), "web_verdict");
 
 const nextWeek = makeAdoptionEvent(headers, "rest_verdict", config, new Date("2026-11-23T00:00:00.000Z"));
 assert.equal(nextWeek?.p_week, "2026-11-23");
@@ -80,4 +95,4 @@ try {
   console.warn = warn;
 }
 
-console.log("Veyra adoption event privacy, deduplication key and fail-open tests passed");
+console.log("Veyra adoption event privacy, deduplication key, web channel and fail-open tests passed");
