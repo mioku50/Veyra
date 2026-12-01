@@ -368,7 +368,7 @@ function isReferences(value: ArcIndexReference | ArcIndexReferences): value is A
 /** The accept a client would sign, read back from the challenge the probe held. */
 function offerFrom(captured: Record<string, unknown>[], live: ObservedAccept): PreflightOffer {
   const payTo = live.payTo.toLowerCase();
-  const match = captured.map(readAccept).find((accept) =>
+  const match = captured.map((raw) => readAccept(raw)).find((accept) =>
     accept.network.toLowerCase() === live.network.toLowerCase()
     && accept.payTo.toLowerCase() === payTo
     && accept.priceUsdc !== null && live.priceUsdc !== null
@@ -674,7 +674,7 @@ export async function computeTrustApiVerdict(input: {
     ? Number(lastObservation.observed_price_usdc)
     : null;
   const arcOffers: ArcOfferPair[] = publicChallenge
-    ? [...publicChallenge.arcOffers, ...arcOfferPairs(probeAccepts.map(readAccept))]
+    ? [...publicChallenge.arcOffers, ...arcOfferPairs(probeAccepts.map((raw) => readAccept(raw)))]
     : [];
   const preflight = buildVerdictPreflight({
     probe: {

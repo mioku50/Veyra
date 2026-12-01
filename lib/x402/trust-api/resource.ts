@@ -5,7 +5,16 @@
 
 import { createHash } from "node:crypto";
 import { isAddress } from "viem";
-import { X402_PROBE_LIMITS, challengeDocsUrl, decodePaymentRequiredHeader, parseChallengeAccepts, type X402ProbeExpectation } from "../../providers/x402-probe.ts";
+import {
+  X402_PROBE_LIMITS,
+  acceptPriceAtomic,
+  challengeDocsUrl,
+  challengeVersion,
+  decodePaymentRequiredHeader,
+  parseChallengeAccepts,
+  readAcceptAmount,
+  type X402ProbeExpectation,
+} from "../../providers/x402-probe.ts";
 import { fetchWithSsrfProtection } from "../../seller/ssrf.ts";
 import type { VerdictPreflight } from "./preflight.ts";
 
@@ -101,9 +110,19 @@ export type ObservedAccept = {
   gatewayBatched: boolean;
 };
 
-export function readAccept(raw: Record<string, unknown>): ObservedAccept {
+/**
+ * Reads one accept. `options.x402Version` is the version its challenge
+ * declares: v1 clients sign maxAmountRequired, v2 clients amount. When an
+ * accept states both and they differ it is priced at the larger figure, never
+ * the smaller (see acceptPriceAtomic).
+ * Takes an options object, so `accepts.map(readAccept)` stays harmless.
+ */
+export function readAccept(raw: Record<string, unknown>, options?: { x402Version?: number | null }): ObservedAccept {
   const scheme = String(raw.scheme ?? "");
-  const amountAtomic = String(raw.amount ?? raw.maxAmountRequired ?? "");
+  const x402Version = typeof options === "object" && options !== null ? options.x402Version ?? null : null;
+  const priced = acceptPriceAtomic(raw, x402Version);
+  const stated = readAcceptAmount(raw, x402Version);
+  const amountAtomic = priced ?? (stated.readable ? stated.atomic : "");
   const timeout = Number(raw.maxTimeoutSeconds);
   const extra = (raw.extra && typeof raw.extra === "object")
     ? raw.extra as Record<string, unknown>
@@ -114,7 +133,7 @@ export function readAccept(raw: Record<string, unknown>): ObservedAccept {
     asset: String(raw.asset ?? ""),
     payTo: String(raw.payTo ?? ""),
     amountAtomic,
-    priceUsdc: atomicToUsdc(amountAtomic),
+    priceUsdc: priced === null ? null : atomicToUsdc(priced),
     maxTimeoutSeconds: Number.isFinite(timeout) ? timeout : null,
     gatewayBatched: /gateway/i.test(scheme) || /gateway/i.test(String(extra.name ?? "")),
   };
@@ -171,8 +190,9 @@ export async function readX402Challenge(
       challenge = null;
     }
   }
+  const x402Version = challengeVersion(challenge);
   return {
-    accepts: (parsed ?? []).map(readAccept),
+    accepts: (parsed ?? []).map((raw) => readAccept(raw, { x402Version })),
     httpStatus: response.status,
     docsUrl: challengeDocsUrl(challenge),
   };

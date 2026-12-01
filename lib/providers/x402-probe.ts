@@ -194,6 +194,98 @@ export function parseChallengeAccepts(body: unknown): Array<Record<string, unkno
     Boolean(item) && typeof item === "object");
 }
 
+/** The x402Version a challenge declares, or null. */
+export function challengeVersion(challenge: unknown): number | null {
+  const raw = asObject(challenge)?.x402Version;
+  const value = typeof raw === "number"
+    ? raw
+    : typeof raw === "string" && /^\d{1,3}$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN;
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/**
+ * A seller-written amount, quoted only when it is written like a number. Any
+ * other text is described, not repeated, because answers reach agents' context.
+ */
+function quotableAmount(value: string): string {
+  return /^[+-]?(0[xob])?[0-9a-f_.+-]{1,32}$/i.test(value) ? value : "(text that is not a number)";
+}
+
+/** What one amount field states: a plain decimal figure, a figure written some other way, or nothing usable. */
+function statedAmount(value: unknown): { atomic: string; decimal: boolean } | { unreadable: string } | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value >= 0
+      ? { atomic: String(value), decimal: true }
+      : { atomic: String(value), decimal: false };
+  }
+  if (typeof value !== "string") {
+    return { unreadable: `is ${Array.isArray(value) ? "a list" : typeof value === "object" ? "an object" : `a ${typeof value}`}` };
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") return { unreadable: "is empty" };
+  return /^\d+$/.test(trimmed)
+    ? { atomic: BigInt(trimmed).toString(), decimal: true }
+    : { atomic: trimmed, decimal: false };
+}
+
+/** The amount an accept states, read the way x402 clients sign it. */
+export type AcceptAmount =
+  /** `atomic` is normalised when `decimal`, and kept as written otherwise. */
+  | { readable: true; atomic: string; decimal: boolean }
+  /** `largest` is the larger of two disagreeing plain decimal figures, else null. */
+  | { readable: false; reason: string; largest: string | null };
+
+/**
+ * x402 v2 clients sign `amount`; v1 clients sign `maxAmountRequired`. An accept
+ * that states both must state one figure: when they differ, what a buyer signs
+ * depends on which client reads it, so the accept is unreadable. For
+ * x402Version 1, maxAmountRequired is read first.
+ */
+export function readAcceptAmount(accept: Record<string, unknown>, x402Version?: number | null): AcceptAmount {
+  const fields = x402Version === 1
+    ? ["maxAmountRequired", "amount"] as const
+    : ["amount", "maxAmountRequired"] as const;
+  const stated = fields.flatMap((field) => {
+    const read = statedAmount(accept[field]);
+    return read ? [{ field, read }] : [];
+  });
+  if (stated.length === 0) return { readable: false, reason: "states no amount", largest: null };
+  for (const { field, read } of stated) {
+    if ("unreadable" in read) return { readable: false, reason: `${field} ${read.unreadable}`, largest: null };
+  }
+  const figures = stated.map(({ field, read }) => ({ field, ...(read as { atomic: string; decimal: boolean }) }));
+  const [first, second] = figures;
+  if (second && second.atomic !== first.atomic) {
+    const largest = first.decimal && second.decimal
+      ? (BigInt(first.atomic) >= BigInt(second.atomic) ? first.atomic : second.atomic)
+      : null;
+    return {
+      readable: false,
+      reason: `${first.field} ${quotableAmount(first.atomic)} and ${second.field} ${quotableAmount(second.atomic)} differ`,
+      largest,
+    };
+  }
+  return { readable: true, atomic: first.atomic, decimal: first.decimal };
+}
+
+/**
+ * The atomic figure to price an accept at, or null when no plain decimal
+ * figure can be read. When amount and maxAmountRequired disagree this is the
+ * larger one, never the smaller; such an accept is still unreadable (see
+ * readAcceptAmount).
+ */
+export function acceptPriceAtomic(accept: Record<string, unknown>, x402Version?: number | null): string | null {
+  const read = readAcceptAmount(accept, x402Version);
+  if (read.readable) return read.decimal ? read.atomic : null;
+  return read.largest;
+}
+
+function normalisedAtomic(amount: unknown): string {
+  const trimmed = String(amount ?? "").trim();
+  return /^\d+$/.test(trimmed) ? BigInt(trimmed).toString() : trimmed;
+}
+
 /**
  * The request and response schemas a seller publishes inside its own challenge.
  *
@@ -279,6 +371,7 @@ export function isZeroQuote(amount: unknown): boolean {
 export function compareChallengeToCatalog(
   accepts: Array<Record<string, unknown>>,
   expected: X402ProbeExpectation,
+  x402Version?: number | null,
 ): { matched: Record<string, unknown> | null; drift: string[] } {
   const sameNetwork = accepts.filter((accept) =>
     String(accept.network || "").toLowerCase() === expected.network.toLowerCase());
@@ -293,9 +386,10 @@ export function compareChallengeToCatalog(
   if (String(candidate.asset || "").toLowerCase() !== expected.asset.toLowerCase()) {
     drift.push("asset_changed");
   }
-  const amount = String(candidate.amount ?? candidate.maxAmountRequired ?? "");
+  /* An amount that cannot be read compares as "", which is drift. */
+  const amount = acceptPriceAtomic(candidate, x402Version) ?? "";
   // Only two stated prices can disagree; see isZeroQuote.
-  if (amount !== expected.amountAtomic && !isZeroQuote(amount) && !isZeroQuote(expected.amountAtomic)) {
+  if (amount !== normalisedAtomic(expected.amountAtomic) && !isZeroQuote(amount) && !isZeroQuote(expected.amountAtomic)) {
     drift.push("price_changed");
   }
   return { matched: candidate, drift };
@@ -371,6 +465,7 @@ export async function probeX402Resource(
   const bodyChallenge = respondedWith402 && !headerChallenge
     ? parseChallengeAccepts(parsedBody)
     : null;
+  const scoredVersion = challengeVersion(headerChallenge ? rawHeaderChallenge : parsedBody);
   const parsedAccepts = headerChallenge ?? bodyChallenge;
   const accepts = parsedAccepts && options.filterAccepts
     ? options.filterAccepts(parsedAccepts)
@@ -385,7 +480,7 @@ export async function probeX402Resource(
      its schema here is documented, whatever the catalog happens to carry. */
   const published = challengeSchemas(accepts);
   const comparison = challengeParseable
-    ? compareChallengeToCatalog(accepts!, expected)
+    ? compareChallengeToCatalog(accepts!, expected, scoredVersion)
     : { matched: null, drift: [] as string[] };
   /* Read from what the endpoint is advertising right now, not from the
      yardstick. The baseline exists to detect drift in *money* — payee and
@@ -401,13 +496,12 @@ export async function probeX402Resource(
   const observedBatched = String(asObject(liveAccept?.extra)?.name ?? "") === "GatewayWalletBatched";
   const observedDocsUrl = challengeDocsUrl(rawHeaderChallenge) ?? challengeDocsUrl(parsedBody);
 
-  const observedPriceUsdc = comparison.matched
-    ? atomicToUsdc(comparison.matched.amount ?? comparison.matched.maxAmountRequired)
-    : null;
+  /* Never the smaller of two figures an accept states: see acceptPriceAtomic. */
+  const matchedAmount = comparison.matched ? acceptPriceAtomic(comparison.matched, scoredVersion) : null;
+  const observedPriceUsdc = matchedAmount !== null ? atomicToUsdc(matchedAmount) : null;
   /* Kept as the 0 the seller quoted, so a verdict can still compare payees
      against it, but never counted as a price. */
-  const quotedZero = comparison.matched !== null
-    && isZeroQuote(comparison.matched.amount ?? comparison.matched.maxAmountRequired);
+  const quotedZero = matchedAmount !== null && isZeroQuote(matchedAmount);
   const observedPayTo = comparison.matched ? String(comparison.matched.payTo || "") || null : null;
 
   const checks: X402ProbeCheck[] = [];

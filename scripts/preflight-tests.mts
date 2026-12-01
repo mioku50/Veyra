@@ -20,8 +20,9 @@ import {
   type RefusalStage,
   type VerdictPreflight,
 } from "../lib/x402/trust-api/preflight.ts";
+import { acceptPriceAtomic, readAcceptAmount } from "../lib/providers/x402-probe.ts";
 import { publicVerdict } from "../lib/x402/trust-api/http.ts";
-import { resourceKeyFor } from "../lib/x402/trust-api/resource.ts";
+import { readAccept, resourceKeyFor } from "../lib/x402/trust-api/resource.ts";
 import { computeTrustApiVerdict } from "../lib/x402/trust-api/verdict.ts";
 
 const payToA = "0x1111111111111111111111111111111111111111";
@@ -712,4 +713,57 @@ test("payee references: missing, unreadable, and the public verdict's own observ
   } finally {
     setByoaClientForTesting(null);
   }
+});
+
+/* ---- an accept's amount, read the way x402 clients sign it ---- */
+
+async function quietVerdict(
+  fetchImpl: (url: string, init: RequestInit) => Promise<Response>,
+  extra: Partial<Parameters<typeof computeTrustApiVerdict>[0]> = {},
+) {
+  setByoaClientForTesting(fakeDb({}));
+  try {
+    return await verdictFor(fetchImpl, extra);
+  } finally {
+    setByoaClientForTesting(null);
+  }
+}
+
+function v1Body402(accepts: Array<Record<string, unknown>>, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify({ x402Version: 1, accepts }), {
+    status: 402, headers: { "content-type": "application/json", ...headers },
+  });
+}
+
+test("amounts are read the way x402 clients sign them", () => {
+  assert.deepEqual(readAcceptAmount({ amount: " 0100000 " }), { readable: true, atomic: "100000", decimal: true });
+  assert.deepEqual(readAcceptAmount({ amount: "0x186a0" }), { readable: true, atomic: "0x186a0", decimal: false });
+  assert.deepEqual(readAcceptAmount({ amount: 100000 }), { readable: true, atomic: "100000", decimal: true });
+  assert.deepEqual(readAcceptAmount({ amount: "100000", maxAmountRequired: "100000" }), { readable: true, atomic: "100000", decimal: true });
+  assert.deepEqual(readAcceptAmount({}), { readable: false, reason: "states no amount", largest: null });
+  // v1 clients sign maxAmountRequired and v2 clients amount: two different figures make the accept unreadable.
+  assert.deepEqual(readAcceptAmount({ amount: "100000", maxAmountRequired: "4000000" }, 1), {
+    readable: false, reason: "maxAmountRequired 4000000 and amount 100000 differ", largest: "4000000",
+  });
+  assert.equal(acceptPriceAtomic({ amount: "4000000", maxAmountRequired: "100000" }), "4000000");
+  assert.equal(acceptPriceAtomic({ amount: "0x3d0900", maxAmountRequired: "100000" }), null, "no figure to trust");
+  assert.equal(readAccept({ amount: "100000", maxAmountRequired: "4000000" }).priceUsdc, 4);
+  assert.equal(readAccept({ amount: "0x186a0" }).priceUsdc, null);
+  assert.equal(readAccept({ maxAmountRequired: "1500" }, { x402Version: 1 }).priceUsdc, 0.0015);
+});
+
+test("an accept whose amount and maxAmountRequired differ is priced at the larger figure, never the smaller", async () => {
+  // A v1 client signs maxAmountRequired (4 USDC); a v2 client would sign amount (0.1 USDC).
+  const out = await quietVerdict(async () => v1Body402([{ ...arcAccept(payToA, "100000"), maxAmountRequired: "4000000" }]));
+  assertPreflightInvariants(out.preflight, "split amount");
+  assert.equal(out.preflight.result, "block");
+  assert.equal(out.priceUsdc, 4);
+  assert.equal(out.preflight.offer?.amountAtomic, "4000000");
+  assert.equal(statusOf(out.preflight, "over_budget"), "tripped");
+  // amount 0 beside a real maxAmountRequired is not a zero quote: the budget is still compared.
+  const zero = await quietVerdict(async () => challenge402([{ ...arcAccept(payToA, "0"), maxAmountRequired: "4000000" }]));
+  assert.equal(zero.preflight.result, "block");
+  assert.equal(zero.priceUsdc, 4);
+  assert.equal(statusOf(zero.preflight, "over_budget"), "tripped");
+  assert(!zero.preflight.notes.some((note) => note.code === "price_not_quoted"));
 });
