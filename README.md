@@ -289,6 +289,20 @@ USDC. Omit `method` to let Veyra discover it. Act on `preflight.result`: `pass`
 is not an endorsement of the seller, only that no concrete reason not to pay was
 found; `block` lists the tripped conditions in `preflight.blocking`.
 
+### Guard an x402 client: veyra-trust-guard 0.2.0 or later
+
+[`veyra-trust-guard`](sdk/x402-guard) wraps `fetch`. On a `402` it asks the free
+verdict before your x402 client signs anything, and on a pass it hands your client
+a rebuilt `402` that holds only the accept Veyra evaluated. Install it pinned:
+
+```bash
+npm install veyra-trust-guard@^0.2.0
+```
+
+Until 0.2.0 is on npm that install fails rather than resolve an older release. Do
+not use 0.1.0 (or 0.0.0-stage): it returns the seller's `402` unfiltered and treats
+refusals as "Veyra unavailable". Your x402 client still signs, under your own rules.
+
 ### TypeScript SDK
 
 ```typescript
