@@ -799,6 +799,8 @@ export type ArcStateIndex7d = {
   arcChallengeRate: number | null;
   checkedEndpoints: number;
   checkedHosts: number;
+  /** True when a window read stopped at the row cap: the counts are then lower bounds. */
+  truncated: boolean;
 };
 
 /** What /state and /state.json both serve: one object, from one cache entry. */
@@ -816,6 +818,7 @@ export function index7dFromSummary(summary: ArcOfferIndexSummary | null): ArcSta
     arcChallengeRate: summary.arcChallengeRate7d,
     checkedEndpoints: summary.checkedEndpoints7d,
     checkedHosts: summary.checkedHosts7d,
+    truncated: summary.truncated === true,
   };
 }
 

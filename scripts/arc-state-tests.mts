@@ -346,13 +346,16 @@ test("/state and /state.json build the payload through one function and one repo
   assert.match(summaryCache, /if \(!summary\) throw new Error\("arc_offer_index_summary_unavailable"\)/);
 
   assert.equal(index7dFromSummary(null), null);
-  assert.deepEqual(index7dFromSummary({
+  const summary = {
     listings: 4955, hosts: 116, checks7d: 600, arcChallengeChecks7d: 593, arcChallengeRate7d: 593 / 600,
-    asOf: "2026-11-30T12:00:00.000Z", checkedEndpoints7d: 580, checkedHosts7d: 40,
-  }), {
+    asOf: "2026-11-30T12:00:00.000Z", checkedEndpoints7d: 580, checkedHosts7d: 40, truncated: false,
+  };
+  assert.deepEqual(index7dFromSummary(summary), {
     windowDays: 7, asOf: "2026-11-30T12:00:00.000Z", listings: 4955, hosts: 116, checks: 600,
     arcChallengeChecks: 593, arcChallengeRate: 593 / 600, checkedEndpoints: 580, checkedHosts: 40,
+    truncated: false,
   });
+  assert.equal(index7dFromSummary({ ...summary, truncated: true })?.truncated, true, "a capped read is labelled, not silent");
 
   const sql = readFileSync(resolve(REPO_ROOT, ARC_STATE_SQL_PATH), "utf8");
   assert.doesNotMatch(sql, /Exact historical reproduction/, "the SQL no longer claims to reproduce stored snapshots");
