@@ -112,11 +112,16 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
   const [budget, setBudget] = useState("");
   const [localPending, setLocalPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The field the error is about: it alone is marked invalid and described by the error. */
+  const [errorField, setErrorField] = useState<"url" | "budget" | null>(null);
   /** Run was pressed with an empty URL field. */
   const [missingUrl, setMissingUrl] = useState(false);
   const [localOutcome, setLocalOutcome] = useState<CheckOutcome | null>(null);
   const sequence = useRef(0);
   const urlRef = useRef<HTMLInputElement>(null);
+  const budgetRef = useRef<HTMLInputElement>(null);
+  const urlInvalid = missingUrl || (error !== null && errorField === "url");
+  const budgetInvalid = error !== null && errorField === "budget";
 
   const pending = session ? session.pending : localPending;
   const publish = session ? session.publish : setLocalOutcome;
@@ -127,6 +132,7 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
     setResource(EXAMPLE_RESOURCE);
     setMethod("");
     setError(null);
+    setErrorField(null);
     setMissingUrl(false);
   }
 
@@ -136,6 +142,7 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
 
     const trimmed = resource.trim();
     setError(null);
+    setErrorField(null);
     setMissingUrl(false);
 
     if (!trimmed) {
@@ -147,6 +154,8 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
     const urlError = clientUrlError(trimmed, maxBudget);
     if (urlError) {
       setError(urlError);
+      setErrorField("url");
+      urlRef.current?.focus();
       return;
     }
 
@@ -155,6 +164,8 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
       const parsedBudget = Number(budget);
       if (!Number.isFinite(parsedBudget) || parsedBudget <= 0 || parsedBudget > maxBudget) {
         setError(friendlyVerdictError("budget_invalid", null, maxBudget, EXAMPLE_RESOURCE));
+        setErrorField("budget");
+        budgetRef.current?.focus();
         return;
       }
       budgetUsdc = parsedBudget;
@@ -226,8 +237,8 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
               placeholder={EXAMPLE_RESOURCE}
               autoComplete="off"
               spellCheck={false}
-              aria-invalid={error || missingUrl ? true : undefined}
-              aria-describedby={error || missingUrl ? errorId : undefined}
+              aria-invalid={urlInvalid ? true : undefined}
+              aria-describedby={urlInvalid ? errorId : undefined}
             />
           </label>
           <label className="ins-f" htmlFor={methodId}>
@@ -259,6 +270,7 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
           <label className="ins-f" htmlFor={budgetId}>
             <span className="ins-label">Budget, USDC</span>
             <input
+              ref={budgetRef}
               id={budgetId}
               name="budgetUsdc"
               type="text"
@@ -267,7 +279,8 @@ export function EndpointChecker({ maxBudget }: { maxBudget: number }) {
               onChange={(event) => setBudget(event.target.value)}
               placeholder={DEFAULT_BUDGET_USDC.toFixed(2)}
               autoComplete="off"
-              aria-describedby={hintId}
+              aria-invalid={budgetInvalid ? true : undefined}
+              aria-describedby={budgetInvalid ? `${hintId} ${errorId}` : hintId}
             />
             <span className="ins-f-hint" id={hintId}>
               default {DEFAULT_BUDGET_USDC} · max {maxBudget}

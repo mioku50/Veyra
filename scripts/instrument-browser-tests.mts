@@ -29,7 +29,8 @@
      holds only that method, and the table says it scrolls on a phone;
    - a live BLOCK and a 422 refusal: the stamp's tally stays one line inside
      its cell, beside the stamp;
-   - on a phone, "see notes" opens the closed Notes fold and focuses it;
+   - on a phone, "see notes" opens the closed Notes fold and focuses it, and
+     a budget error marks and focuses the budget field, not the URL field;
    - the listing 404 offers the index search. */
 
 import assert from "node:assert/strict";
@@ -631,7 +632,22 @@ try {
   {
     const { context, page, requests } = await open(browser, { width: 390, height: 844, scheme: "light" });
     await load(page, "/");
-    await page.getByLabel("Target URL").fill(EXAMPLE_RESOURCE);
+    const url = page.getByLabel("Target URL");
+    const budget = page.getByLabel("Budget, USDC");
+    await url.fill(EXAMPLE_RESOURCE);
+    // A budget out of range: the error is about the budget field.
+    await budget.fill("9");
+    await page.getByRole("button", { name: "Run preflight →", exact: true }).click();
+    const alert = page.getByRole("alert").filter({ hasText: "budget" });
+    await alert.waitFor();
+    const alertId = await alert.getAttribute("id");
+    assert.equal(await budget.getAttribute("aria-invalid"), "true", "a budget error marks the budget field");
+    assert((await budget.getAttribute("aria-describedby"))?.split(" ").includes(alertId!), "the budget field is described by the error");
+    assert.equal(await url.getAttribute("aria-invalid"), null, "the URL field is not marked for a budget error");
+    assert.equal(await url.getAttribute("aria-describedby"), null);
+    assert.equal(await budget.evaluate((input) => input === document.activeElement), true, "focus moves to the budget field");
+    assert.equal(requests.verdicts.length, 0, "an invalid budget sends nothing");
+    await budget.fill("");
     await page.getByRole("button", { name: "Run preflight →", exact: true }).click();
     await page.getByRole("heading", { name: "No concrete reason not to pay.", exact: true }).waitFor();
     const live = page.locator(".ins-live-readout");
@@ -650,7 +666,7 @@ try {
     assert.deepEqual(requests.blocked, []);
     await context.close();
   }
-  summary.push('390px: "see notes" opens the closed Notes fold and focuses its summary');
+  summary.push('390px: a budget error marks and focuses the budget field; "see notes" opens the closed Notes fold and focuses its summary');
 
   /* The listing 404 points to the index search. */
   {

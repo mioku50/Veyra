@@ -665,6 +665,11 @@ assert.equal(methodHint(""), "GET/POST as needed", "Auto tries the other method 
 assert.equal(methodHint("GET"), "GET only");
 assert(checkerSource.includes("aria-describedby={methodHintId}"), "the method hint describes the select");
 assert(checkerSource.includes("parsed.username || parsed.password"), "URL credentials never leave the browser");
+// An error is announced on the field it is about, which takes focus.
+assert(checkerSource.includes("aria-invalid={urlInvalid ? true : undefined}"), "the URL field is invalid only for a URL error");
+assert(checkerSource.includes("aria-invalid={budgetInvalid ? true : undefined}")
+  && checkerSource.includes("aria-describedby={budgetInvalid ? `${hintId} ${errorId}` : hintId}"), "a budget error marks and describes the budget field");
+assert(checkerSource.includes('setErrorField("budget");\n        budgetRef.current?.focus();'), "a budget error focuses the budget field");
 assert(checkerSource.includes("<ReadoutPanel") && checkerSource.includes("<NoAnswerPanel"));
 assert(!existsSync(resolve(root, "components/home/connect-agent.tsx")), "the snippets moved to integration-snippets.ts");
 
