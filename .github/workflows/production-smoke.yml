@@ -1,0 +1,81 @@
+name: Production Style & Verdict Check
+
+on:
+  deployment_status:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-smoke
+  cancel-in-progress: false
+
+jobs:
+  verify-production:
+    name: Verify Production Styles and 9-Check Verdict
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE_URL: ${{ vars.VEYRA_BASE_URL || 'https://agent-commerce-six.vercel.app' }}
+    steps:
+      - name: Check production homepage and linked Instrument styles
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail-with-body --max-time 20 \
+            --header "Sec-GPC: 1" \
+            --output home.html \
+            "${BASE_URL}/"
+
+          grep -q "<html" home.html || { echo "Homepage did not return HTML"; exit 1; }
+
+          css_hrefs=$(node -e '
+            const fs = require("node:fs");
+            const html = fs.readFileSync("home.html", "utf8");
+            for (const match of html.matchAll(/href="([^"]+\.css[^"]*)"/g)) {
+              console.log(match[1]);
+            }
+          ')
+          test -n "${css_hrefs}" || { echo "No linked CSS stylesheets found on ${BASE_URL}/"; exit 1; }
+
+          found_instrument=0
+          while IFS= read -r href; do
+            [ -z "${href}" ] && continue
+            case "${href}" in
+              http://*|https://*) css_url="${href}" ;;
+              *) css_url="${BASE_URL}${href}" ;;
+            esac
+            sleep 2
+            curl --silent --show-error --fail-with-body --max-time 20 \
+              --header "Sec-GPC: 1" \
+              --output sheet.css \
+              "${css_url}"
+            bytes=$(wc -c < sheet.css)
+            echo "Checked ${css_url} (${bytes} bytes)"
+            if grep -Fq ".ins-skip" sheet.css && grep -Eq '\[data-surface=(")?instrument(")?\]' sheet.css; then
+              found_instrument=1
+            fi
+          done <<< "${css_hrefs}"
+
+          test "${found_instrument}" -eq 1 || {
+            echo "Missing Instrument CSS rules (.ins-skip / [data-surface=instrument]) on production"
+            exit 1
+          }
+
+      - name: Check live 9-check verdict endpoint
+        run: |
+          set -euo pipefail
+          sleep 2
+          curl --silent --show-error --fail-with-body --max-time 30 \
+            --request POST \
+            --header "content-type: application/json" \
+            --header "Sec-GPC: 1" \
+            --data-binary '{"resource":"https://api.aisa.one/apis/v2/apollo/labels","budgetUsdc":1.0}' \
+            --output verdict.json \
+            "${BASE_URL}/api/x402/v1/verdict"
+
+          jq -e '.preflight.result == "pass" and (.preflight.checks | length == 9)' verdict.json >/dev/null
+          jq '{result: .preflight.result, checks: (.preflight.checks | length), summary: .preflight.summary}' verdict.json
