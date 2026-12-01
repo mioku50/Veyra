@@ -4,6 +4,7 @@ import { GET, POST } from "../app/api/mcp/route.ts";
 import { VEYRA_ORIGIN } from "../lib/erc8004/veyra-registration.ts";
 import { setSellerRequestAdapterForTests } from "../lib/seller/ssrf.ts";
 import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../lib/wallet/arc.ts";
+import { USDC_BY_CHAIN_ID } from "../lib/x402/usdc-assets.ts";
 import { ARC_TRUST_API } from "../lib/x402/trust-api/arc-mainnet.ts";
 import { consumeFreeCall } from "../lib/x402/trust-api/rate-limit.ts";
 
@@ -130,7 +131,7 @@ setSellerRequestAdapterForTests(async (url, init) => {
   assert.equal(new Headers(init.headers).get("X-PAYMENT"), null);
   successfulProbes += 1;
   const accepts = [
-    { network: "eip155:84532", asset: "0x2222222222222222222222222222222222222222", amount: "1000000" },
+    { network: "eip155:84532", asset: USDC_BY_CHAIN_ID[84532], amount: "1000000" },
     { network: ARC_MAINNET_NETWORK, asset: ARC_MAINNET_USDC_ADDRESS, amount: "100" },
   ].map((accept) => ({ ...accept, payTo, scheme: "exact", maxTimeoutSeconds: 60 }));
   const challenge = Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64");

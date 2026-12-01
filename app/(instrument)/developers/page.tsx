@@ -66,7 +66,7 @@ const PREFLIGHT_FIELDS: Array<[string, string]> = [
   ["checks[].reference", "What the live value was compared with: {source, value, observedAt?}. The sources are listed below."],
   ["checks[].detail", "The blocking signal's text, when the condition tripped."],
   ["summary", "{total, tripped, clear, notReported}: the counts of checks[] by status. total is checks.length."],
-  ["offer", "The exact Arc Mainnet USDC accept that was evaluated, addresses lowercase: {scheme, network, asset, payTo, amountAtomic, maxTimeoutSeconds}. Pay only this accept, from an x402 v2 client restricted to eip155:5042 or through the guard: a client that accepts every EVM network signs the first accept it supports, and the note offer_not_first says when that is another one. null on a refusal."],
+  ["offer", "The exact Arc Mainnet USDC accept that was evaluated, addresses lowercase: {scheme, network, asset, payTo, amountAtomic, maxTimeoutSeconds}. Pay only this accept, from an x402 v2 client restricted to eip155:5042 or through the guard: a client that accepts every EVM network signs the first accept it supports, and the note offer_not_first says when that is another one. When a budget is set and that first accept exceeds it or uses an asset that is not a known USDC for its chain, over_budget blocks. null on a refusal."],
   ["meaning", "The sentence at the top of this page, word for word, in every answer."],
   ["evaluatedAt", `ISO time of the evaluation; on a verdict it equals issuedAt. A verdict expires ${VERDICT_TTL_MINUTES} minutes after issuedAt.`],
 ];
@@ -207,6 +207,8 @@ export default function DevelopersPage() {
               If you pay, pay only <code>preflight.offer</code>, from an x402 v2 client restricted to{" "}
               <code>eip155:5042</code> or through the guard. A client that accepts every EVM network signs the first
               accept it supports, which can be another network&rsquo;s; the note <code>offer_not_first</code> says when.
+              When a budget is set and that first accept exceeds it or uses an unknown asset for its chain,{" "}
+              <code>over_budget</code> blocks.
               A 402 that a client reads as anything but x402 v2 always blocks (<code>arc_mainnet_usdc_missing</code>):
               x402 v1 has no network name for Arc Mainnet.
             </p>

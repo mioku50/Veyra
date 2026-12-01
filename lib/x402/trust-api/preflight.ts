@@ -1,7 +1,8 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import { isAddress, zeroAddress } from "viem";
 import { BRAND } from "../../brand.ts";
-import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.ts";
+import { ARC_MAINNET_CHAIN_ID, ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.ts";
+import { isUsdcAsset } from "../usdc-assets.ts";
 
 /**
  * Every condition a preflight evaluates, in the fixed order `checks` uses.
@@ -16,12 +17,15 @@ import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.
  *   network's accept beside it, which was not evaluated. The detail says so,
  *   meta.challenge is "not_x402_v2", and the later checks still measure the
  *   Arc accept that was read.
- * - Other networks in an x402 v2 challenge do not block. When the first
- *   accept a client registered for every eip155 network signs there (the
- *   first "exact" accept whose network reads "eip155:...") is not the
+ * - Other networks in an x402 v2 challenge do not block on their own. When
+ *   the first accept a client registered for every eip155 network signs there
+ *   (the first "exact" accept whose network reads "eip155:...") is not the
  *   evaluated offer, the note offer_not_first names it: such a client pays
  *   that accept, so pay only `offer`, from a client restricted to eip155:5042
- *   or through veyra-trust-guard, which releases only `offer`.
+ *   or through veyra-trust-guard, which releases only `offer`. When a positive
+ *   caller budget is set, over_budget also trips if that first accept exceeds
+ *   the budget or uses an asset that is not a known USDC contract for its
+ *   chain (so its cost cannot be verified against the budget).
  *
  * multiple_arc_offers (contract v1, as tightened for veyra-trust-guard 0.2.0):
  * - An Arc offer is every accept whose network, trimmed and lowercased, is Arc
@@ -193,9 +197,15 @@ export type BuildPreflightInput = {
   clientVersionProblem?: string | null;
   /**
    * The first accept a client registered for every eip155 network signs in
-   * that challenge, when it is not `offer`. Adds the offer_not_first note.
+   * that challenge, when it is not `offer`. Adds the offer_not_first note, and
+   * informs over_budget when a caller budget applies.
    */
-  otherAcceptFirst?: { network: string | null; payTo: string | null; amountAtomic: string | null } | null;
+  otherAcceptFirst?: {
+    network: string | null;
+    asset?: string | null;
+    payTo: string | null;
+    amountAtomic: string | null;
+  } | null;
   scope?: PreflightScope;
   evaluatedAt?: string;
   /** @deprecated Use references.catalog. */
@@ -228,6 +238,20 @@ function validNonZeroAddress(address: string | null | undefined): string | null 
 function normalizeAtomic(amount: string): string {
   const raw = String(amount ?? "").trim();
   return /^\d{1,78}$/.test(raw) ? BigInt(raw).toString() : raw;
+}
+
+function parseEip155ChainId(network: string | null | undefined): number | null {
+  if (typeof network !== "string") return null;
+  const match = /^eip155:(\d{1,12})$/.exec(network.trim().toLowerCase());
+  if (!match) return null;
+  const chainId = Number(match[1]);
+  return Number.isSafeInteger(chainId) && chainId > 0 ? chainId : null;
+}
+
+function exceedsUsdcBudgetAtomic(amountAtomic: string, budgetUsdc: number): boolean {
+  const atomic = BigInt(amountAtomic);
+  if (atomic > BigInt(Number.MAX_SAFE_INTEGER)) return true;
+  return Number(atomic) / 1_000_000 > budgetUsdc;
 }
 
 /**
@@ -509,16 +533,79 @@ export function buildVerdictPreflight(input: BuildPreflightInput): VerdictPrefli
 
   const budgetReference = { source: "caller_budget" as const, value: input.budgetUsdc.toFixed(6) };
   const priceUnknown = input.priceUnknown || input.priceUsdc === null;
+
+  let otherFirstBudgetIssue: { signal: PreflightSignal & { code: "over_budget" }; measured: string | null } | null = null;
+  if (
+    !testnet
+    && !stageFailed
+    && typeof input.budgetUsdc === "number"
+    && Number.isFinite(input.budgetUsdc)
+    && input.budgetUsdc > 0
+    && input.otherAcceptFirst
+  ) {
+    const other = input.otherAcceptFirst;
+    const rawAsset = typeof other.asset === "string" ? other.asset.trim().toLowerCase() : "";
+    const asset = /^0x[0-9a-f]{40}$/.test(rawAsset) ? rawAsset : null;
+    const chainId = parseEip155ChainId(other.network);
+    const baseMeta: Record<string, string | number | null> = {
+      budgetUsdc: input.budgetUsdc,
+      network: other.network ?? null,
+      payTo: other.payTo ?? null,
+      amountAtomic: other.amountAtomic ?? null,
+      asset,
+      offerSource: "first_accept",
+    };
+    if (chainId === ARC_MAINNET_CHAIN_ID) {
+      otherFirstBudgetIssue = null;
+    } else if (chainId === null || !asset || !isUsdcAsset(chainId, asset)) {
+      otherFirstBudgetIssue = {
+        measured: null,
+        signal: {
+          code: "over_budget",
+          detail: `The first accept a default eip155 client signs (${other.network ?? "unknown network"}) does not use a known USDC asset for its chain, so its cost cannot be verified against caller budget ${input.budgetUsdc.toFixed(6)} USDC.`,
+          meta: { ...baseMeta, reason: "unknown_asset" },
+        },
+      };
+    } else if (!other.amountAtomic || !/^\d+$/.test(other.amountAtomic)) {
+      otherFirstBudgetIssue = {
+        measured: null,
+        signal: {
+          code: "over_budget",
+          detail: `The first accept a default eip155 client signs (${other.network}) states no plain decimal USDC amount, so its cost cannot be verified against caller budget ${input.budgetUsdc.toFixed(6)} USDC.`,
+          meta: { ...baseMeta, reason: "amount_unreadable" },
+        },
+      };
+    } else if (exceedsUsdcBudgetAtomic(other.amountAtomic, input.budgetUsdc)) {
+      const atomic = BigInt(other.amountAtomic);
+      const otherUsdc = atomic <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(atomic) / 1_000_000 : null;
+      otherFirstBudgetIssue = {
+        measured: otherUsdc !== null ? otherUsdc.toFixed(6) : other.amountAtomic,
+        signal: {
+          code: "over_budget",
+          detail: otherUsdc !== null
+            ? `The first accept a default eip155 client signs (${other.network}) quotes ${otherUsdc.toFixed(6)} USDC, which exceeds caller budget ${input.budgetUsdc.toFixed(6)} USDC.`
+            : `The first accept a default eip155 client signs (${other.network}) quotes ${other.amountAtomic} atomic USDC, which exceeds caller budget ${input.budgetUsdc.toFixed(6)} USDC.`,
+          meta: { ...baseMeta, ...(otherUsdc !== null ? { priceUsdc: otherUsdc } : {}) },
+        },
+      };
+    }
+  }
+
   if (stageFailed) {
     sheet.skip("over_budget", "precondition_failed");
-  } else if (priceUnknown) {
-    sheet.skip("over_budget", "price_unknown", { reference: budgetReference });
-  } else if (input.priceUsdc! > input.budgetUsdc) {
+  } else if (!priceUnknown && input.priceUsdc! > input.budgetUsdc) {
     sheet.trip({
       code: "over_budget",
       detail: `Quoted price ${input.priceUsdc!.toFixed(6)} USDC exceeds caller budget ${input.budgetUsdc.toFixed(6)} USDC.`,
       meta: { priceUsdc: input.priceUsdc, budgetUsdc: input.budgetUsdc },
     }, { measured: input.priceUsdc!.toFixed(6), reference: budgetReference });
+  } else if (otherFirstBudgetIssue) {
+    sheet.trip(otherFirstBudgetIssue.signal, {
+      measured: otherFirstBudgetIssue.measured,
+      reference: budgetReference,
+    });
+  } else if (priceUnknown) {
+    sheet.skip("over_budget", "price_unknown", { reference: budgetReference });
   } else {
     sheet.clear("over_budget", { measured: input.priceUsdc!.toFixed(6), reference: budgetReference });
   }

@@ -137,7 +137,7 @@ export const NOTE_DETAIL: Record<string, string> = {
   reference_unavailable: "A payee reference could not be read, so that comparison was not made.",
   price_not_quoted: "The empty probe was quoted no price, so the budget was not compared.",
   offer_not_first:
-    "A client that accepts every EVM network signs another accept in this 402 first (meta: network, payTo, amountAtomic). Pay only preflight.offer, from an x402 v2 client restricted to eip155:5042 or through veyra-trust-guard.",
+    "A client that accepts every EVM network signs another accept in this 402 first (meta: network, payTo, amountAtomic). Pay only preflight.offer, from an x402 v2 client restricted to eip155:5042 or through veyra-trust-guard. When that first accept exceeds your budget or is not a known USDC for its chain, over_budget blocks.",
 } satisfies Record<PreflightNoteCode, string>;
 
 export const STATUS_LABEL: Record<ConditionStatus, string> = {

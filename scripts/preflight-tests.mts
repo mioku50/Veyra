@@ -9,6 +9,7 @@ import { setByoaClientForTesting } from "../lib/byoa/service.ts";
 import { hashCanonical } from "../lib/counterparty-selection/canonical.ts";
 import type { MarketplaceSelection } from "../lib/counterparty-selection/marketplace.ts";
 import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../lib/wallet/arc.ts";
+import { USDC_BY_CHAIN_ID } from "../lib/x402/usdc-assets.ts";
 import { selectAnswer } from "../lib/x402/trust-api/answers.ts";
 import {
   buildCircleRecipientAllowlistCommand,
@@ -1435,22 +1436,59 @@ test("A3-V1: a 402 an x402 client reads as anything but x402 v2 never passes, an
   assert.equal(statusOf(switching.preflight, "arc_mainnet_usdc_missing"), "tripped");
 });
 
-test("A3-V3: another network listed first in an x402 v2 challenge passes with offer_not_first; an Arc-only client and the guard pay the offer", async () => {
-  const baseFirst = { scheme: "exact", network: "eip155:8453", asset: baseUsdc, payTo: v1Evil, amount: "4000000", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } };
+test("A3-V3: another network listed first in an x402 v2 challenge respects the caller budget on that first accept", async () => {
   const offer = signedArc(v1Good, "10000");
-  const reply = () => challenge402([baseFirst, offer]);
+
+  // 1. Over budget on the first-selected accept (4 USDC Base USDC > 1 USDC budget) -> block / over_budget.
+  const baseOverBudget = {
+    scheme: "exact", network: "eip155:8453", asset: baseUsdc, payTo: v1Evil, amount: "4000000",
+    maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" },
+  };
+  const blocked = await quietVerdict(async () => challenge402([baseOverBudget, offer]), {
+    arcIndexReference: goodReferences,
+    budgetUsdc: 1,
+  });
+  assertPreflightInvariants(blocked.preflight, "Base first over budget");
+  assert.equal(blocked.preflight.result, "block");
+  assert.deepEqual(blocked.preflight.blocking.map((entry) => entry.code), ["over_budget"]);
+  assert.deepEqual(blocked.preflight.blocking[0].meta, {
+    budgetUsdc: 1,
+    network: "eip155:8453",
+    payTo: v1Evil.toLowerCase(),
+    amountAtomic: "4000000",
+    asset: baseUsdc.toLowerCase(),
+    offerSource: "first_accept",
+    priceUsdc: 4,
+  });
+  assert(blocked.preflight.notes.some((entry) => entry.code === "offer_not_first"));
+
+  // 2. Non-USDC asset on a known chain, or an unknown chain -> block / over_budget (unknown_asset).
+  const nonUsdcBase = { ...baseOverBudget, asset: "0x1111111111111111111111111111111111111111", amount: "10000" };
+  const unknownChain = { ...baseOverBudget, network: "eip155:999999", amount: "10000" };
+  for (const [label, firstAccept] of [["non-USDC asset", nonUsdcBase], ["unknown chain", unknownChain]] as const) {
+    const unknownOut = await quietVerdict(async () => challenge402([firstAccept, offer]), {
+      arcIndexReference: goodReferences,
+      budgetUsdc: 1,
+    });
+    assertPreflightInvariants(unknownOut.preflight, label);
+    assert.equal(unknownOut.preflight.result, "block", label);
+    assert.deepEqual(unknownOut.preflight.blocking.map((entry) => entry.code), ["over_budget"], label);
+    assert.equal(unknownOut.preflight.blocking[0].meta?.offerSource, "first_accept", label);
+    assert.equal(unknownOut.preflight.blocking[0].meta?.reason, "unknown_asset", label);
+  }
+
+  // 3. Within budget on the first-selected accept (0.5 USDC Base USDC <= 1 USDC budget) -> pass with offer_not_first.
+  const baseWithinBudget = { ...baseOverBudget, amount: "500000" };
+  const reply = () => challenge402([baseWithinBudget, offer]);
   const out = await quietVerdict(async () => reply(), { arcIndexReference: goodReferences, budgetUsdc: 1 });
-  assertPreflightInvariants(out.preflight, "Base first");
-  /* Other networks do not block: almost every Arc listing also accepts Base,
-     and most list Arc after it. A client that accepts every EVM network signs
-     the Base accept, and the note says so. */
+  assertPreflightInvariants(out.preflight, "Base first within budget");
   assert.equal(out.preflight.result, "pass");
   const note = out.preflight.notes.find((entry) => entry.code === "offer_not_first");
   assert(note, "a note names the accept a client registered for every eip155 network signs first");
-  assert.deepEqual(note.meta, { network: "eip155:8453", payTo: v1Evil.toLowerCase(), amountAtomic: "4000000" });
-  assert.match(note.detail, /the eip155:8453 accept to 0xfb69[0-9a-f]{36} for 4000000 atomic units first/);
+  assert.deepEqual(note.meta, { network: "eip155:8453", payTo: v1Evil.toLowerCase(), amountAtomic: "500000" });
+  assert.match(note.detail, /the eip155:8453 accept to 0xfb69[0-9a-f]{36} for 500000 atomic units first/);
   assert.match(note.detail, /restricted to eip155:5042, or veyra-trust-guard/);
-  assert.deepEqual(await stockSigns(reply()), { to: v1Evil.toLowerCase(), value: "4000000" }, "what the note warns of");
+  assert.deepEqual(await stockSigns(reply()), { to: v1Evil.toLowerCase(), value: "500000" }, "what the note warns of");
   assert.deepEqual(await arcOnlySigns(reply()), { to: v1Good.toLowerCase(), value: "10000" }, "a client restricted to Arc pays the offer");
 
   // The guard, given this answer, releases only the offer, and the default client then signs it.
@@ -1464,22 +1502,40 @@ test("A3-V3: another network listed first in an x402 v2 challenge passes with of
   });
   assert.deepEqual(await stockSigns(released), { to: v1Good.toLowerCase(), value: "10000" });
 
-  // No note when the first EVM accept a client signs is the offer itself.
-  const arcFirst = await quietVerdict(async () => challenge402([offer, baseFirst]), { arcIndexReference: goodReferences });
+  // No note and no first-accept block when the first EVM accept a client signs is the offer itself.
+  const arcFirst = await quietVerdict(async () => challenge402([offer, baseOverBudget]), { arcIndexReference: goodReferences });
   assert.equal(arcFirst.preflight.result, "pass");
   assert(!arcFirst.preflight.notes.some((entry) => entry.code === "offer_not_first"));
   // A Solana accept, an "upto" accept and a network a client does not read as eip155 are not selected first.
   const skipped = await quietVerdict(async () => challenge402([
-    { ...baseFirst, network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }, { ...baseFirst, scheme: "upto" }, { ...baseFirst, network: "EIP155:8453" }, offer,
+    { ...baseOverBudget, network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" },
+    { ...baseOverBudget, scheme: "upto" },
+    { ...baseOverBudget, network: "EIP155:8453" },
+    offer,
   ]), { arcIndexReference: goodReferences });
+  assert.equal(skipped.preflight.result, "pass");
   assert(!skipped.preflight.notes.some((entry) => entry.code === "offer_not_first"));
 
-  // The shape of api.aisa.one: the same payee and amount on eleven other networks first, Arc last.
-  const sameEverywhere = ["eip155:1", "eip155:8453", "eip155:43114"].map((network) => ({ ...offer, network, asset: baseUsdc }));
+  // The shape of api.aisa.one: the same payee and amount on known USDC chains first, Arc last.
+  const sameEverywhere = ([1, 8453, 43114] as const).map((chainId) => ({
+    ...offer,
+    network: `eip155:${chainId}`,
+    asset: USDC_BY_CHAIN_ID[chainId],
+  }));
   const aisa = await quietVerdict(async () => challenge402([...sameEverywhere, offer]), { arcIndexReference: goodReferences });
   assert.equal(aisa.preflight.result, "pass");
   assert.deepEqual(aisa.preflight.notes.find((entry) => entry.code === "offer_not_first")?.meta,
     { network: "eip155:1", payTo: v1Good.toLowerCase(), amountAtomic: "10000" });
+
+  // Without a positive caller budget, buildVerdictPreflight leaves over_budget unmeasured even with an expensive first accept.
+  const noBudget = buildVerdictPreflight(basePreflightInput({
+    budgetUsdc: 0,
+    priceUsdc: null,
+    priceUnknown: true,
+    otherAcceptFirst: { network: "eip155:8453", asset: baseUsdc, payTo: v1Evil.toLowerCase(), amountAtomic: "4000000" },
+  }));
+  assert.equal(noBudget.result, "pass");
+  assert.equal(statusOf(noBudget, "over_budget"), "not_reported:price_unknown");
 });
 
 test("property: on a pass, a client restricted to eip155:5042 signs the offer or nothing, and so does any client when no offer_not_first note is given", async () => {
@@ -1487,7 +1543,7 @@ test("property: on a pass, a client restricted to eip155:5042 signs the offer or
   const others: unknown[] = [
     { scheme: "exact", network: "eip155:8453", asset: baseUsdc, payTo: v1Evil, amount: "4000000", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } },
     { scheme: "exact", network: "base", asset: baseUsdc, payTo: v1Evil, maxAmountRequired: "4000000", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } },
-    { ...offer, network: "eip155:1", asset: baseUsdc },
+    { ...offer, network: "eip155:1", asset: USDC_BY_CHAIN_ID[1] },
   ];
   const versions: unknown[] = [2, 1, "2", undefined];
   const violations: string[] = [];
@@ -1516,10 +1572,12 @@ test("property: on a pass, a client restricted to eip155:5042 signs the offer or
           if (!signsOffer(await arcOnlySigns(reply()))) violations.push(`${label}: an Arc-only client signs another accept on a pass`);
           const noted = out.preflight.notes.some((entry) => entry.code === "offer_not_first");
           if (!noted && !signsOffer(await stockSigns(reply()))) violations.push(`${label}: the default client signs another accept on a pass with no note`);
+          const stock = await stockSigns(reply());
+          if (stock && Number(stock.value) / 1e6 > 1) violations.push(`${label}: the default client signs above caller budget (${stock.value})`);
         }
       }
     }
   }
   assert.deepEqual(violations, []);
-  assert.equal(passes, 12, "every x402 v2 shape passes, in the header and in the body");
+  assert.equal(passes, 10, "every x402 v2 shape passes except [other(4 USDC Base), offer] which blocks over_budget");
 });

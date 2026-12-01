@@ -65,7 +65,7 @@ function verdictPathItem() {
         "`granted`, `decision` and `alerts` are legacy fields kept for older clients. They are not authoritative and can disagree with `preflight`.",
         "`preflight.checks` lists every evaluated condition, one entry each, in a fixed order, with status clear, tripped or not_reported; not_reported is never a pass.",
         "Payee comparisons are made only when a catalogue or saved-check record exists.",
-        "If you pay, pay only the accept named in `preflight.offer`, from an x402 v2 client restricted to eip155:5042 or through veyra-trust-guard: a client registered for every EVM network signs the first accept it supports, which can be another network's (the note `offer_not_first` says when). A 402 an x402 client reads as anything but x402 v2 always blocks.",
+        "If you pay, pay only the accept named in `preflight.offer`, from an x402 v2 client restricted to eip155:5042 or through veyra-trust-guard: a client registered for every EVM network signs the first accept it supports, which can be another network's (the note `offer_not_first` says when). When that first accept exceeds your budget or uses an asset that is not a known USDC for its chain, `over_budget` blocks. A 402 an x402 client reads as anything but x402 v2 always blocks.",
         `A refusal that is a fact about the seller (422, 502) carries the same \`preflight\`, always block. Input errors (400), rate limits (429) and ${BRAND.name} being unavailable (503) carry none, and are never a pass.`,
       ].join(" "),
       security: [],

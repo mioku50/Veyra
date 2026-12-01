@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { setByoaClientForTesting } from "../lib/byoa/service.ts";
+import { USDC_BY_CHAIN_ID } from "../lib/x402/usdc-assets.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   isCreditTokenShaped,
@@ -140,7 +141,7 @@ const arcQuote = {
   amount: "1234",
   maxTimeoutSeconds: 60,
 };
-const otherNetwork = { ...arcQuote, network: "eip155:84532", amount: "1" };
+const otherNetwork = { ...arcQuote, network: "eip155:84532", asset: USDC_BY_CHAIN_ID[84532], amount: "1" };
 const otherAsset = { ...arcQuote, asset: "0x2222222222222222222222222222222222222222", amount: "1" };
 const anOlderAccept = { ...arcQuote, amount: "1500" };
 const input = { resource: canonical, publicArc: true, budgetUsdc: 0.01 };

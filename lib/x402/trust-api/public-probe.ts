@@ -239,7 +239,12 @@ export function arcOffersIn(
 export type EvaluatedOffer = { scheme: string; network: string; asset: string; payTo: string; amountAtomic: string };
 
 /** The first accept a client would sign in the challenge it reads, when that is not the evaluated offer. */
-export type OtherAcceptFirst = { network: string | null; payTo: string | null; amountAtomic: string | null };
+export type OtherAcceptFirst = {
+  network: string | null;
+  asset: string | null;
+  payTo: string | null;
+  amountAtomic: string | null;
+};
 
 /**
  * The challenge an x402 client reads in a 402, as @x402/core 2.6.0 reads it,
@@ -301,10 +306,12 @@ export function isEvaluatedOffer(raw: Record<string, unknown>, offer: EvaluatedO
 /** An accept described by what it shows in the shape it claims: seller text of any other shape is not repeated. */
 export function describeOtherAccept(raw: Record<string, unknown>): OtherAcceptFirst {
   const network = (clientReadText(raw.network) ?? "").trim().toLowerCase();
+  const asset = typeof raw.asset === "string" ? raw.asset.trim().toLowerCase() : "";
   const payTo = typeof raw.payTo === "string" ? raw.payTo.trim().toLowerCase() : "";
   const amount = readAcceptAmount(raw, 2);
   return {
     network: /^eip155:\d{1,12}$/.test(network) ? network : null,
+    asset: /^0x[0-9a-f]{40}$/.test(asset) ? asset : null,
     payTo: /^0x[0-9a-f]{40}$/.test(payTo) ? payTo : null,
     amountAtomic: amount.readable && amount.decimal && amount.atomic.length <= 40 ? amount.atomic : null,
   };
