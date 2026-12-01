@@ -526,8 +526,9 @@ export async function computeTrustApiVerdict(input: {
    * Runs a public-route step that reads the seller's live 402. A failure there
    * that is not already a refusal means the seller's answer broke the reader.
    * That is a fact about the seller, refused as a challenge that cannot be
-   * parsed, with a block preflight; it is never "Veyra is unavailable" (503),
-   * which a guard in allow mode answers by releasing the raw 402.
+   * parsed, with a block preflight; it is never the 503 that says the service
+   * is unavailable, which a guard in allow mode answers by releasing the raw
+   * 402.
    */
   const readingSeller = async <T>(method: ProbeMethod, step: () => Promise<T> | T): Promise<T> => {
     try {

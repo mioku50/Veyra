@@ -251,8 +251,8 @@ export async function readX402Challenge(
     };
   } catch {
     /* Whatever the seller sent broke the reader. That is a challenge that
-       cannot be read, a fact about the seller, and never "Veyra is
-       unavailable": a guard in allow mode fails open on that. */
+       cannot be read, a fact about the seller, and never a sign that the
+       service is unavailable: a guard in allow mode fails open on that. */
     return {
       accepts: [],
       httpStatus: response.status,
