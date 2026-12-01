@@ -7,13 +7,13 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { guardedFetch, VeyraBlockedError } from "../sdk/x402-guard/src/index.ts";
+import { DEFAULT_VERDICT_TIMEOUT_MS, guardedFetch, VeyraBlockedError } from "../sdk/x402-guard/src/index.ts";
 import { setByoaClientForTesting } from "../lib/byoa/service.ts";
 import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../lib/wallet/arc.ts";
 import { publicVerdict, trustApiError } from "../lib/x402/trust-api/http.ts";
 import { PREFLIGHT_BLOCKING_CODES, PREFLIGHT_PASS_DISCLAIMER } from "../lib/x402/trust-api/preflight.ts";
 import { TrustApiError } from "../lib/x402/trust-api/resource.ts";
-import { computeTrustApiVerdict } from "../lib/x402/trust-api/verdict.ts";
+import { computeTrustApiVerdict, PUBLIC_VERDICT_DEADLINE_MS } from "../lib/x402/trust-api/verdict.ts";
 
 const sellerUrl = "https://seller.example.test/agent/json-repair";
 const payTo = "0x1111111111111111111111111111111111111111";
@@ -308,4 +308,45 @@ test("R2-C2: a poisoned side accept never makes the guard fail open: the route a
     assert.equal(error.unavailable, false, "a block, never Veyra unavailable");
     return true;
   });
+});
+
+/* ---- one deadline for the seller, below the guard's timeout ---- */
+
+test("R2-T1: a seller slow on every read gets a 502 refusal at the verdict's deadline, before the guard gives up", async () => {
+  // The guard waits 20 s by default; the verdict reads the seller for at most 10 s, plus its reference reads (3 s).
+  assert.ok(PUBLIC_VERDICT_DEADLINE_MS + 5_000 <= DEFAULT_VERDICT_TIMEOUT_MS,
+    `deadline ${PUBLIC_VERDICT_DEADLINE_MS} ms against the guard's ${DEFAULT_VERDICT_TIMEOUT_MS} ms`);
+
+  // Each read takes 200 ms, inside any per-read limit; together they outlast a 300 ms deadline.
+  let reads = 0;
+  const started = performance.now();
+  const slow = await refusal({
+    deadlineMs: 300,
+    probeFetchImpl: async (_url, init) => {
+      reads += 1;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 200);
+        init.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(init.signal?.reason); }, { once: true });
+      });
+      return challenge402([arcAccept]);
+    },
+  });
+  const elapsed = performance.now() - started;
+  assert.equal(slow.status, 502);
+  assert.equal(slow.body.error.code, "endpoint_unreachable");
+  assertRefusalPreflight(slow.body, "endpoint_unreachable", 0);
+  assert.equal(reads, 2, "the first read answered; the scored probe ran out of time");
+  assert.ok(elapsed < 1_500, `answered after ${Math.round(elapsed)} ms`);
+
+  // A read that never settles and ignores the signal (a stalled DNS lookup, say) is cut off as well.
+  const keepAlive = setInterval(() => {}, 50);
+  try {
+    const stalledAt = performance.now();
+    const stalled = await refusal({ deadlineMs: 300, probeFetchImpl: () => new Promise<Response>(() => {}) });
+    assert.equal(stalled.status, 502);
+    assertRefusalPreflight(stalled.body, "endpoint_unreachable", 0);
+    assert.ok(performance.now() - stalledAt < 1_500);
+  } finally {
+    clearInterval(keepAlive);
+  }
 });

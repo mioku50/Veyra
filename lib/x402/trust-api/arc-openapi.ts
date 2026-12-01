@@ -59,7 +59,7 @@ function verdictPathItem() {
       summary: entry.description,
       description: [
         `Free, with no account and no key. ${BRAND.name} reads the endpoint's live HTTP 402 without paying and evaluates its Arc mainnet USDC offer.`,
-        "Every request it sends is unpaid and carries no payment header: usually one to read the 402 and one scored probe. Without `method` it tries the catalogued method, or POST, and then, if that finds no Arc offer, the other of GET and POST.",
+        "Every request it sends is unpaid and carries no payment header: usually one to read the 402 and one scored probe, all within 10 seconds. Without `method` it tries the catalogued method, or POST, and then, if that finds no Arc offer, the other of GET and POST.",
         "Act on `preflight.result` and nothing else.",
         PREFLIGHT_MEANING_SENTENCE,
         "`granted`, `decision` and `alerts` are legacy fields kept for older clients. They are not authoritative and can disagree with `preflight`.",
@@ -99,7 +99,7 @@ function verdictPathItem() {
           { "Retry-After": { schema: { type: "string" } } },
         ),
         502: refusal(
-          "The endpoint did not answer (endpoint_unreachable). preflight.result is block.",
+          "The endpoint did not answer (endpoint_unreachable), or did not finish answering within 10 seconds. preflight.result is block.",
           { error: { code: "endpoint_unreachable", message: "The endpoint did not answer." }, resource: "https://seller.example/api", method: "GET", preflight: { result: "block", offer: null } },
         ),
         503: plain(

@@ -16,6 +16,8 @@ import { computeTrustApiVerdict, TRUST_API_MAX_BUDGET_USDC } from "../../../lib/
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+/* Above veyra_check_endpoint's deadline for the seller (10 s), as on /api/x402/v1/verdict. */
+export const maxDuration = 30;
 
 const resource = z.string().trim().min(1).max(2048).describe("HTTPS x402 resource URL.");
 const method = z.enum(["GET", "POST"]);

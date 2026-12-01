@@ -27,9 +27,11 @@ import type { MarketplaceCandidate } from "../../counterparty-selection/marketpl
 import {
   buildX402ProbeEvidence,
   probeX402Resource,
+  X402_PROBE_LIMITS,
   X402_PROBE_VERSION,
   type ChallengeChannels,
 } from "../../providers/x402-probe.ts";
+import { fetchWithSsrfProtection } from "../../seller/ssrf.ts";
 import type { TrustDecision } from "../../trust-gate/types.ts";
 import { TRUST_DECISION_EXPIRY_SECONDS, TRUST_POLICY_VERSION } from "../../trust-gate/types.ts";
 import {
@@ -63,6 +65,46 @@ export const TRUST_API_VERDICT_TTL_SECONDS = 300;
  *  about a payment; advice about a life-changing payment is a different
  *  product with different duties. */
 export const TRUST_API_MAX_BUDGET_USDC = 5;
+
+/**
+ * One deadline for every request the public verdict sends the seller, DNS
+ * included, counted from the start of the verdict. Each read is also capped
+ * at X402_PROBE_LIMITS.timeoutMs, but a verdict makes two reads, so without
+ * this a seller answering each one just inside that cap holds the verdict for
+ * twice as long. The deadline must stay well below veyra-trust-guard's default
+ * verdictTimeoutMs (20 s): a guard that gives up first reports Veyra as
+ * unavailable, and in allow mode returns the raw 402. Past the deadline the
+ * seller counts as not answering, which is a 502 endpoint_unreachable refusal
+ * with a block preflight.
+ */
+export const PUBLIC_VERDICT_DEADLINE_MS = 10_000;
+
+type SellerFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+/** Seller requests that share `deadline`: each one is passed the signal and
+ *  also raced against it, so a DNS lookup cannot outlast it either. */
+function sellerFetchWithin(deadline: AbortSignal, fetchImpl?: SellerFetch): SellerFetch {
+  const send: SellerFetch = fetchImpl ?? ((url, init) => fetchWithSsrfProtection(url, init, {
+    maxTimeoutMs: X402_PROBE_LIMITS.timeoutMs,
+    maxResponseSizeBytes: X402_PROBE_LIMITS.maxResponseBytes,
+    label: "x402_trust_api_verdict",
+  }));
+  return async (url, init) => {
+    if (deadline.aborted) throw deadline.reason;
+    let stop: (() => void) | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      const onAbort = () => reject(deadline.reason);
+      deadline.addEventListener("abort", onAbort, { once: true });
+      stop = () => deadline.removeEventListener("abort", onAbort);
+    });
+    const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+    try {
+      return await Promise.race([send(url, { ...init, signal }), expired]);
+    } finally {
+      stop?.();
+    }
+  };
+}
 
 export type TrustApiAlert = {
   code:
@@ -452,7 +494,14 @@ export async function computeTrustApiVerdict(input: {
   catalogueMethod?: (resource: string) => Promise<ProbeMethod | null>;
   probeFetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
   arcIndexReference?: ArcIndexReference | ArcIndexReferences;
+  /** Overrides PUBLIC_VERDICT_DEADLINE_MS, for tests. */
+  deadlineMs?: number;
 }): Promise<TrustApiVerdict> {
+  /* Started first, so the catalogue lookup counts against it too. */
+  const deadline = input.publicArc
+    ? AbortSignal.timeout(input.deadlineMs ?? PUBLIC_VERDICT_DEADLINE_MS)
+    : null;
+  const sellerFetch = deadline ? sellerFetchWithin(deadline, input.probeFetchImpl) : input.probeFetchImpl;
   const resource = normalizeResourceUrl(input.resource);
   /* What is fetched: the URL as given, its trailing slash and query kept.
      `resource` is the identity evidence is filed under, and drops both; but a
@@ -500,7 +549,7 @@ export async function computeTrustApiVerdict(input: {
 
   const firstMethod = typeof input.method === "string" && input.method.trim().toUpperCase() === "GET" ? "GET" : "POST";
   const publicChallenge = input.publicArc ? await readingSeller(firstMethod, () => readPublicArcChallenge({
-    resource, target: probedUrl, method: input.method, lookupMethod: input.catalogueMethod, fetchImpl: input.probeFetchImpl, now,
+    resource, target: probedUrl, method: input.method, lookupMethod: input.catalogueMethod, fetchImpl: sellerFetch, now,
   })) : null;
   /* The signed clearance runs on testnets; Arc mainnet payee references and
      the Arc offer conditions do not apply to it. */
@@ -613,7 +662,7 @@ export async function computeTrustApiVerdict(input: {
           amountAtomic: "0", priceUsdc: 0, maxTimeoutSeconds: null, gatewayBatched: false,
         },
       }),
-      { fetchImpl: input.probeFetchImpl, now },
+      { fetchImpl: sellerFetch, now },
     ));
     void recordEndpointObservation({
       resourceKey, resourceUrl: resource, method,
@@ -645,7 +694,7 @@ export async function computeTrustApiVerdict(input: {
   let probeAccepts: Record<string, unknown>[] = [];
   let probeChannels: ChallengeChannels | null = null;
   const probe = await readingSeller(method, () => probeX402Resource(expectation, {
-    fetchImpl: input.probeFetchImpl,
+    fetchImpl: sellerFetch,
     now,
     filterAccepts: (accepts) => {
       probeAccepts = publicChallenge ? arcPaymentOptions(accepts) : accepts;

@@ -2,6 +2,15 @@
 
 export const DEFAULT_VEYRA_VERDICT_URL = "https://agent-commerce-six.vercel.app/api/x402/v1/verdict";
 
+/**
+ * How long the guard waits for Veyra by default. Veyra stops reading the
+ * seller after 10 s and then answers 502 endpoint_unreachable with a block
+ * preflight, so a slow seller gets that refusal well before the guard gives
+ * up. A shorter verdictTimeoutMs turns a slow seller into "Veyra unavailable",
+ * which onVeyraUnavailable "allow" answers with the raw 402.
+ */
+export const DEFAULT_VERDICT_TIMEOUT_MS = 20_000;
+
 /** Arc mainnet, the only network the free verdict evaluates. */
 export const ARC_MAINNET_NETWORK = "eip155:5042";
 /** USDC on Arc mainnet. */
@@ -100,6 +109,7 @@ export type GuardedFetchOptions = {
    */
   method?: "GET" | "POST";
   verdictHeaders?: Record<string, string>;
+  /** Defaults to DEFAULT_VERDICT_TIMEOUT_MS (20 s). Keep it above 10 s, Veyra's own limit for the seller. */
   verdictTimeoutMs?: number;
   fetchImpl?: typeof fetch;
   /** Called with the full verdict on pass, before the filtered 402 is returned. */
@@ -589,7 +599,7 @@ export async function guardedFetch(
   }
 
   const caller = callerSignal(input, init);
-  const timeout = AbortSignal.timeout(options.verdictTimeoutMs ?? 15_000);
+  const timeout = AbortSignal.timeout(options.verdictTimeoutMs ?? DEFAULT_VERDICT_TIMEOUT_MS);
   const signal = combineSignals(caller ? [caller, timeout] : [timeout]);
 
   let verdict: VeyraVerdictResponse;

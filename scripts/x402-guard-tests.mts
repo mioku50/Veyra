@@ -12,6 +12,7 @@ import {
   ARC_MAINNET_NETWORK,
   ARC_MAINNET_USDC,
   createGuardedFetch,
+  DEFAULT_VERDICT_TIMEOUT_MS,
   guardedFetch,
   VeyraBlockedError,
   type VeyraVerdictResponse,
@@ -753,4 +754,8 @@ test("R2-C2: Veyra's refusal of a 402 it cannot read is a block even with allow"
       },
     );
   }
+});
+
+test("the default verdict timeout leaves room for Veyra's 10 s limit on the seller", () => {
+  assert.equal(DEFAULT_VERDICT_TIMEOUT_MS, 20_000);
 });
