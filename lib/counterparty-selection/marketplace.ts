@@ -6,9 +6,12 @@ import {
   probeX402Resource,
   X402_PROBE_VERSION,
   type X402ProbeEvidence,
+  type ChallengeChannels,
   type X402ProbeExpectation,
   type X402ProbeResult,
 } from "../providers/x402-probe.ts";
+import { distinctArcOffers } from "../x402/trust-api/preflight.ts";
+import { arcOffersIn } from "../x402/trust-api/public-probe.ts";
 import { evmChainIdFromCaip2 } from "../x402/browser-payment.ts";
 import { gatewayContextForChain, readGatewayBalance } from "../x402/gateway-deposit.ts";
 import { railReadiness, routeToPayableRail } from "./payment-rail.ts";
@@ -145,6 +148,14 @@ export type MarketplaceRankedCandidate = RankedCandidate & {
     failedChecks: string[];
     statisticalEvidenceAvailable: boolean;
     qualityStatus: string;
+    /**
+     * On Arc mainnet: the distinct Arc mainnet offers the live 402 holds in
+     * its PAYMENT-REQUIRED header and body together, counted as the free
+     * preflight's multiple_arc_offers counts them, and how many of them cannot
+     * be read. More than one, or one that cannot be read, excludes the
+     * candidate (multiple_arc_offers). Null off Arc mainnet, or with no 402.
+     */
+    arcOffers: { distinct: number; unreadable: number } | null;
   };
   evidenceLimits: {
     arcProofBacked: false;
@@ -501,6 +512,17 @@ function buildCandidateEvidence(input: {
   };
 }
 
+/**
+ * The Arc mainnet offers a live 402 holds, header and body together, counted
+ * as the free preflight counts them for multiple_arc_offers (see arcOffersIn),
+ * and how many cannot be read. Null when no 402 was read.
+ */
+function arcOfferCensus(channels: ChallengeChannels | null): { distinct: number; unreadable: number } | null {
+  if (!channels) return null;
+  const offers = distinctArcOffers(arcOffersIn(channels));
+  return { distinct: offers.length, unreadable: offers.filter((offer) => offer.unreadable !== undefined).length };
+}
+
 async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
@@ -652,10 +674,15 @@ export async function selectMarketplaceCounterparty(input: {
      and why a payee that changed between two runs went unnoticed. The write is
      best-effort: it improves the next verdict, never this one. */
   const probes = await mapWithConcurrency(affordable, 4, async (candidate) => {
+    let channels: ChallengeChannels | null = null;
     const probe = await probeX402Resource(probeExpectationFor(candidate), {
       fetchImpl: input.probeFetchImpl,
       now,
+      observeChannels: (observed) => { channels = observed; },
     });
+    const arcOffers = candidate.selectedAccept.network.toLowerCase() === "eip155:5042"
+      ? arcOfferCensus(channels)
+      : null;
     let resourceKey: string | null = null;
     let history: Awaited<ReturnType<typeof loadEndpointObservations>> = [];
     try {
@@ -675,7 +702,7 @@ export async function selectMarketplaceCounterparty(input: {
       resourceKey = null;
       history = [];
     }
-    return { candidate, probe, history };
+    return { candidate, probe, history, arcOffers };
   });
 
   const rankingInputs: CandidateRankingInput[] = [];
@@ -684,9 +711,10 @@ export async function selectMarketplaceCounterparty(input: {
     probe: X402ProbeResult;
     evidence: X402ProbeEvidence;
     coverage: ReturnType<typeof marketplaceEvidenceCoverage>;
+    arcOffers: { distinct: number; unreadable: number } | null;
   }>();
 
-  for (const { candidate, probe, history } of probes) {
+  for (const { candidate, probe, history, arcOffers } of probes) {
     const payTo = marketplacePayToAddress(candidate);
     if (!payTo) continue;
     const evidence = history.length > 0
@@ -731,6 +759,9 @@ export async function selectMarketplaceCounterparty(input: {
     const hardExclusions: string[] = [];
     if (probe.criticalFailure) hardExclusions.push(`probe_${probe.criticalFailure}`);
     if (candidate.siwx) hardExclusions.push("siwx_requires_browser_auth");
+    /* A client could sign another Arc offer in the same 402, which the free
+       preflight blocks as multiple_arc_offers: never ranked as payable. */
+    if (arcOffers && (arcOffers.distinct > 1 || arcOffers.unreadable > 0)) hardExclusions.push("multiple_arc_offers");
 
     rankingInputs.push({
       identity,
@@ -748,7 +779,7 @@ export async function selectMarketplaceCounterparty(input: {
       arcUsdcBlocklistStatus: "unknown",
       weights: MARKETPLACE_RANKING_WEIGHTS,
     });
-    marketplaceByAgentId.set(candidate.candidateId, { candidate, probe, evidence, coverage });
+    marketplaceByAgentId.set(candidate.candidateId, { candidate, probe, evidence, coverage, arcOffers });
   }
 
   const rankedResult = rankCounterparties(rankingInputs);
@@ -811,6 +842,7 @@ export async function selectMarketplaceCounterparty(input: {
         failedChecks: context.probe.checks.filter((check) => !check.passed).map((check) => check.id),
         statisticalEvidenceAvailable: context.evidence.statisticalEvidenceAvailable,
         qualityStatus: context.evidence.qualityScore.status,
+        arcOffers: context.arcOffers,
       },
       evidenceLimits: {
         arcProofBacked: false,

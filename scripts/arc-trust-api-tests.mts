@@ -16,7 +16,7 @@ import {
 } from "../lib/x402/trust-api/answers.ts";
 import { setByoaClientForTesting } from "../lib/byoa/service.ts";
 import type { MarketplaceSelection } from "../lib/counterparty-selection/marketplace.ts";
-import { loadSavedCheckPayees } from "../lib/x402/trust-api/verdict.ts";
+import { loadListedPayees, loadSavedCheckPayees } from "../lib/x402/trust-api/verdict.ts";
 import type { EndpointObservationRow } from "../lib/x402/trust-api/observations.ts";
 import {
   buildTrustApiCatalog,
@@ -597,10 +597,12 @@ if (VEYRA_ARC_PAY_TO !== null) {
   assert.deepEqual(savedCheckKeysFor("https://steady.example/api/", "PUT"), []);
 
   const asked: string[][] = [];
+  /* No catalogue listing for any of them here: the listings are read as well (see below). */
+  const noListings = async () => new Map<string, string>();
   const excluded = await payeesMovedSinceSavedCheck(selection, async (keys) => {
     asked.push([...keys]);
     return new Map([[movedKey, payeeA], [steadyIndexKey, payeeC]]);
-  });
+  }, noListings);
   assert.equal(asked.length, 1, "one lookup for every candidate");
   assert.ok(asked[0].includes(steadyIndexKey));
   assert.deepEqual([...excluded], [payeeB]);
@@ -614,10 +616,17 @@ if (VEYRA_ARC_PAY_TO !== null) {
 
   // Saved checks that cannot be read leave every payee out: the allowlist fails closed.
   for (const failing of [async () => null, async () => { throw new Error("store down"); }]) {
-    const all = await payeesMovedSinceSavedCheck(selection, failing);
+    const all = await payeesMovedSinceSavedCheck(selection, failing, noListings);
     assert.deepEqual([...all].sort(), [payeeA, payeeB, payeeC].sort());
     assert.equal((selectAnswer(selection, { onArc: true, unsigned: false }, all) as typeof answer).circlePolicyCommand, null);
+    // So do catalogue listings that cannot be read (A3-S2).
+    const unlisted = await payeesMovedSinceSavedCheck(selection, async () => new Map(), failing);
+    assert.deepEqual([...unlisted].sort(), [payeeA, payeeB, payeeC].sort());
   }
+  // A catalogue listing that names another payee leaves the live one out, as the verdict blocks it (payto_differs_from_catalog).
+  const listedElsewhere = await payeesMovedSinceSavedCheck(selection, async () => new Map(),
+    async () => new Map([[steadyIndexKey, payeeA]]));
+  assert.deepEqual([...listedElsewhere], [payeeC]);
 
   // The loader reads the saved checks that saw a payee, newest first, the first row per key.
   type Op = unknown[];
@@ -660,6 +669,29 @@ if (VEYRA_ARC_PAY_TO !== null) {
     setByoaClientForTesting(null);
   }
   assert.deepEqual([...((await loadSavedCheckPayees([])) ?? new Map()).entries()], []);
+
+  // The listings loader reads Veyra's Arc index, one row per key, and names a failed read.
+  ops.length = 0;
+  setByoaClientForTesting(store({ data: [
+    { resource_key: movedKey, listed_payee: getAddress(payeeA) },
+    { resource_key: steadyIndexKey, listed_payee: "not-an-address" },
+    { resource_key: "f".repeat(64), listed_payee: payeeB },
+  ], error: null }));
+  try {
+    const listed = await loadListedPayees([movedKey, steadyIndexKey, movedKey]);
+    assert.deepEqual([...(listed ?? new Map()).entries()], [[movedKey, payeeA]], "lowercased; unreadable and unasked rows are skipped");
+    assert.deepEqual(ops.find((op) => op[0] === "from"), ["from", "arc_offer_index"]);
+    assert.deepEqual(ops.find((op) => op[0] === "in"), ["in", "resource_key", [movedKey, steadyIndexKey]]);
+  } finally {
+    setByoaClientForTesting(null);
+  }
+  setByoaClientForTesting(store({ data: null, error: { code: "57014" } }));
+  try {
+    assert.equal(await loadListedPayees([movedKey]), null, "a failed read is reported, never an empty answer");
+  } finally {
+    setByoaClientForTesting(null);
+  }
+  assert.deepEqual([...((await loadListedPayees([])) ?? new Map()).entries()], []);
 }
 
 console.log("arc trust api: all assertions passed");

@@ -432,6 +432,34 @@ export async function loadSavedCheckPayees(resourceKeys: readonly string[]): Pro
   }
 }
 
+/**
+ * Veyra's catalogue payee per resource key, for many keys in one query: the
+ * listing the preflight's catalogue reference reads (arc_offer_index, one row
+ * per key). Null when the read failed or timed out, so a caller can fail
+ * closed.
+ */
+export async function loadListedPayees(resourceKeys: readonly string[]): Promise<Map<string, string> | null> {
+  const keys = [...new Set(resourceKeys)];
+  const payees = new Map<string, string>();
+  if (keys.length === 0) return payees;
+  try {
+    const read: SavedCheckRead = await withTimeout(getByoaClient().from("arc_offer_index")
+      .select("resource_key, listed_payee")
+      .in("resource_key", keys)
+      .limit(keys.length)
+      .then((res) => res, () => ({ data: null, error: { code: "fetch_failed" } })),
+    { data: null, error: { code: "timeout" } });
+    if (read.error || !Array.isArray(read.data)) return null;
+    for (const row of read.data as Array<{ resource_key?: unknown; listed_payee?: unknown }>) {
+      if (typeof row.resource_key !== "string" || !keys.includes(row.resource_key)) continue;
+      if (typeof row.listed_payee === "string" && isAddress(row.listed_payee)) payees.set(row.resource_key, row.listed_payee.toLowerCase());
+    }
+    return payees;
+  } catch {
+    return null;
+  }
+}
+
 /** The latest of Veyra's own scheduled checks of a resource that saw a payee. */
 function loadLatestSavedCheck(db: ReturnType<typeof getByoaClient>, resourceKey: string): PromiseLike<SavedCheckRead> {
   return db.from("arc_offer_checks")

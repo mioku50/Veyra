@@ -33,7 +33,7 @@ import {
 import { recordApiQualityObservation } from "../lib/providers/api-quality.ts";
 import { buildClearanceMessage } from "../lib/trust-gate/sign.ts";
 import type { SelectionTenant } from "../lib/counterparty-selection/types.ts";
-import { selectAnswer } from "../lib/x402/trust-api/answers.ts";
+import { payeesMovedSinceSavedCheck, savedCheckKeysFor, selectAnswer } from "../lib/x402/trust-api/answers.ts";
 import { ARC_TRUST_API } from "../lib/x402/trust-api/arc-mainnet.ts";
 import { TRUST_API_PRICING } from "../lib/x402/trust-api/pricing.ts";
 import { validateJsonSchemaValue } from "../lib/seller/json-schema.ts";
@@ -649,6 +649,83 @@ assert.equal(empty.recommendation.reason, "no_candidates_discovered");
   assert.equal(stored.clearanceDigest ?? null, null, "and says it carries no clearance");
   assert.equal(stored.settlementNetwork, NETWORK);
   assert.equal(stored.payTo.toLowerCase(), toQuote.recommendation.payTo?.toLowerCase());
+}
+
+// ---------------------------------------------------------------------------
+// On Arc, `select` never ranks as payable, nor puts in the recipient
+// allowlist, what the free preflight blocks (A3-S1, A3-S2).
+// ---------------------------------------------------------------------------
+{
+  const ARC = "eip155:5042";
+  const ARC_USDC = "0x3600000000000000000000000000000000000000";
+  const good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+  const evil = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
+  const arcOffer = (payTo: string, amount: string, extra: Record<string, unknown> = {}) => ({
+    scheme: "exact", network: ARC, asset: ARC_USDC, payTo, amount, maxTimeoutSeconds: 300, extra: { name: "USDC", version: "2" }, ...extra,
+  });
+  const live = (accepts: unknown[]) => async () => new Response("{}", {
+    status: 402,
+    headers: { "PAYMENT-REQUIRED": Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64") },
+  });
+  const selectOnArc = (item: unknown, probe: () => Promise<Response>) => selectMarketplaceCounterparty({
+    request: { capability: "market_research", budgetUsdc: 0.05, maxPriceUsdc: 0.02, limit: 5, network: ARC },
+    tenant,
+    issueClearance: false,
+    registryOffers: [],
+    fetchImpl: stubCatalog([item]),
+    probeFetchImpl: probe as unknown as (url: string, init: RequestInit) => Promise<Response>,
+  });
+  const listed = catalogItem({ accepts: [arcOffer(good, "10000")] });
+  const allowlist = (answer: ReturnType<typeof selectAnswer>) =>
+    (answer.circlePolicyCommand?.targets ?? []).map((target: string) => target.toLowerCase());
+
+  // A3-S1: the live 402 holds the catalogued offer and, listed first, another payee's (amount in hex).
+  const twoOffers = await selectOnArc(listed, live([arcOffer(evil, "0x2710"), arcOffer(good, "10000")]));
+  const conflicted = twoOffers.candidates[0];
+  assert.deepEqual(conflicted.probe.arcOffers, { distinct: 2, unreadable: 0 }, "the census counts every Arc offer, as the preflight does");
+  assert.equal(conflicted.eligibility, "INELIGIBLE", "never ranked as payable");
+  assert.equal(conflicted.rejectionReason, "multiple_arc_offers");
+  assert.notEqual(twoOffers.recommendation.candidateId, conflicted.identity.agentId);
+  assert.deepEqual(allowlist(selectAnswer(twoOffers, { onArc: true, unsigned: false }, new Set())), [],
+    "a payee whose 402 holds another Arc offer is not allowlisted");
+
+  // An Arc offer the census cannot read beside the catalogued one excludes it too.
+  const unreadable = await selectOnArc(listed, live([arcOffer(good, "10000"), arcOffer(good, "10000", { maxTimeoutSeconds: "300" })]));
+  assert.deepEqual(unreadable.candidates[0].probe.arcOffers, { distinct: 2, unreadable: 1 });
+  assert.equal(unreadable.candidates[0].eligibility, "INELIGIBLE");
+  assert.deepEqual(allowlist(selectAnswer(unreadable, { onArc: true, unsigned: false }, new Set())), []);
+
+  // One Arc offer beside another network's is still allowlisted.
+  const beside = await selectOnArc(listed, live([
+    { scheme: "exact", network: NETWORK, asset: USDC_BASE, payTo: evil, amount: "10000", maxTimeoutSeconds: 300 },
+    arcOffer(good, "10000"),
+  ]));
+  assert.deepEqual(beside.candidates[0].probe.arcOffers, { distinct: 1, unreadable: 0 });
+  assert.notEqual(beside.candidates[0].eligibility, "INELIGIBLE");
+  assert.deepEqual(allowlist(selectAnswer(beside, { onArc: true, unsigned: false }, new Set())), [good.toLowerCase()]);
+
+  // A3-S2: Circle's listing and the live 402 moved to another payee; Veyra's Arc index still lists the old one, and there is no saved check.
+  const moved = catalogItem({ accepts: [arcOffer(evil, "10000")] });
+  const swapped = await selectOnArc(moved, live([arcOffer(evil, "10000")]));
+  const keys = savedCheckKeysFor(moved.resource, "POST");
+  const listing = (payee: string) => async () => new Map(keys.map((key) => [key, payee.toLowerCase()]));
+  const noSavedCheck = async () => new Map<string, string>();
+  const excluded = await payeesMovedSinceSavedCheck(swapped, noSavedCheck, listing(good));
+  assert(excluded.has(evil.toLowerCase()), "a payee the catalogue reference does not name is left out");
+  assert.deepEqual(allowlist(selectAnswer(swapped, { onArc: true, unsigned: false }, excluded)), []);
+  // A listing under the index's own key, the URL as listed, is read as well.
+  const underIndexKey = await payeesMovedSinceSavedCheck(swapped, noSavedCheck,
+    async () => new Map([[keys[keys.length - 1], good.toLowerCase()]]));
+  assert(underIndexKey.has(evil.toLowerCase()));
+  // A listing store that cannot be read leaves every payee out: an allowlist fails closed.
+  assert((await payeesMovedSinceSavedCheck(swapped, noSavedCheck, async () => null)).has(evil.toLowerCase()));
+  assert((await payeesMovedSinceSavedCheck(swapped, noSavedCheck, async () => { throw new Error("store down"); })).has(evil.toLowerCase()));
+  // A listing that names the live payee, or none at all, keeps it in.
+  for (const references of [listing(evil), noSavedCheck]) {
+    const kept = await payeesMovedSinceSavedCheck(swapped, noSavedCheck, references);
+    assert.equal(kept.size, 0);
+    assert.deepEqual(allowlist(selectAnswer(swapped, { onArc: true, unsigned: false }, kept)), [evil.toLowerCase()]);
+  }
 }
 
 console.log("Marketplace selection tests passed.");

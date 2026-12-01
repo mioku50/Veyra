@@ -68,7 +68,7 @@ export const ARC_TRUST_API = {
           ...TRUST_API_PRICING.select.schema.output.properties,
           circlePolicyCommand: {
             type: ["object", "null"],
-            description: "Optional Circle CLI 1.4.0+ recipient-allowlist command built from the Arc mainnet candidates that passed the probe. Run it yourself in the wallet owner's terminal (email OTP). Once applied, the wallet can send USDC on Arc only to the listed addresses. It coexists with spending limits; never reset to add it. Circle does not document whether recipient rules cover x402 signatures or Gateway nanopayments, so it is not a guarantee of who an x402 client pays. See `note` and `warning`.",
+            description: "Optional Circle CLI 1.4.0+ recipient-allowlist command built from the Arc mainnet candidates that passed the probe and that the free verdict would not block for a second Arc offer or for a payee its catalogue listing or saved check contradicts. Run it yourself in the wallet owner's terminal (email OTP). Once applied, the wallet can send USDC on Arc only to the listed addresses. It coexists with spending limits; never reset to add it. Circle does not document whether recipient rules cover x402 signatures or Gateway nanopayments, so it is not a guarantee of who an x402 client pays. See `note` and `warning`.",
           },
         },
       },

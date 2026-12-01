@@ -16,7 +16,7 @@ import { readJsonBody, trustApiError, TRUST_API_HEADERS } from "./http.ts";
 import { loadEndpointObservations, summariseEndpointHistory, type EndpointHistory } from "./observations.ts";
 import { normalizeResourceUrl, parseProbeMethod, resourceKeyFor, TrustApiError } from "./resource.ts";
 import type { TrustApiRail } from "./seller.ts";
-import { loadSavedCheckPayees } from "./verdict.ts";
+import { loadListedPayees, loadSavedCheckPayees } from "./verdict.ts";
 
 /**
  * What `history` and `select` answer, on either rail.
@@ -199,17 +199,23 @@ export function savedCheckKeysFor(resource: string, method: string): string[] {
 }
 
 /**
- * The Arc payees to keep out of the recipient allowlist: those whose
- * endpoint Veyra's last saved check saw paying someone else, which the verdict
- * blocks as payto_differs_from_last_check. The catalogue and the live 402 can
- * both have moved to a new wallet; the saved check is what still names the
- * old one. When the saved checks cannot be read every candidate payee is left
+ * The Arc payees to keep out of the recipient allowlist: those the free
+ * preflight blocks against its own references. That is an endpoint whose
+ * listing in Veyra's Arc index (arc_offer_index) names another payee
+ * (payto_differs_from_catalog), or whose last saved check saw it paying
+ * someone else (payto_differs_from_last_check). Circle's catalogue and the
+ * live 402 can both have moved to a new wallet; Veyra's own listing and saved
+ * check are what still name the old one. A listing or check under either key
+ * of the candidate (see savedCheckKeysFor) that names another payee excludes
+ * it. When either reference cannot be read, every candidate payee is left
  * out: an allowlist is a standing permission, so it fails closed. A candidate
- * with no saved check stays in, as the verdict reports no_saved_check.
+ * with no listing and no saved check stays in, as the verdict reports
+ * no_catalog_reference and no_saved_check.
  */
 export async function payeesMovedSinceSavedCheck(
   selection: MarketplaceSelection,
   load: SavedPayeeLoader = loadSavedCheckPayees,
+  loadListings: SavedPayeeLoader = loadListedPayees,
 ): Promise<Set<string>> {
   const candidates = selection.candidates
     .filter((candidate) => candidate.marketplace.network.toLowerCase() === ARC_MAINNET_NETWORK)
@@ -219,9 +225,15 @@ export async function payeesMovedSinceSavedCheck(
     }));
   const excluded = new Set<string>();
   if (candidates.length === 0) return excluded;
-  const saved = await load(candidates.flatMap((candidate) => candidate.keys)).catch(() => null);
+  const allKeys = candidates.flatMap((candidate) => candidate.keys);
+  const [saved, listed] = await Promise.all([
+    load(allKeys).catch(() => null),
+    loadListings(allKeys).catch(() => null),
+  ]);
   for (const { payee, keys } of candidates) {
-    if (saved === null || keys.some((key) => saved.has(key) && saved.get(key) !== payee)) excluded.add(payee);
+    const namesAnother = (references: Map<string, string>) =>
+      keys.some((key) => references.has(key) && references.get(key) !== payee);
+    if (saved === null || listed === null || namesAnother(saved) || namesAnother(listed)) excluded.add(payee);
   }
   return excluded;
 }
@@ -229,6 +241,8 @@ export async function payeesMovedSinceSavedCheck(
 /**
  * What `select` answers, kept apart from the route so a test can hold it to the published schema.
  * `excludedPayees` (lowercase) are left out of the allowlist; see payeesMovedSinceSavedCheck.
+ * A candidate whose live 402 holds more than one Arc offer, or one that cannot
+ * be read, is left out too (probe.arcOffers), as the free preflight blocks it.
  */
 export function selectAnswer(
   selection: MarketplaceSelection,
@@ -245,6 +259,8 @@ export function selectAnswer(
             && !candidate.probe.catalogDrift.includes("payto_changed")
             && candidate.marketplace.network.toLowerCase() === ARC_MAINNET_NETWORK
             && candidate.marketplace.priceUsdc <= selection.requestedBudgetUsdc
+            // The free preflight blocks a 402 that holds another Arc offer, or one it cannot read.
+            && !(candidate.probe.arcOffers && (candidate.probe.arcOffers.distinct > 1 || candidate.probe.arcOffers.unreadable > 0))
             && !excludedPayees?.has(candidate.marketplace.payTo.toLowerCase()),
           )
           .map((candidate) => candidate.marketplace.payTo),
