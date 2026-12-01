@@ -9,11 +9,23 @@
  * an endorsement; Veyra never pays and never holds funds; a measurement that
  * did not run says so.
  *
- * Pure functions over a ReadoutView. No React, no imports outside this
- * folder, so the node tests load it directly.
+ * Pure functions over a ReadoutView. No React. Outside this folder it imports
+ * only modules without imports of their own (the brand and the API's
+ * published preflight schema), plus types, so the node tests load it directly
+ * and a client component can use it.
+ *
+ * The condition, reason and reference-source tables are checked against
+ * the API's types at compile time (`satisfies`): a code the API adds without
+ * words here fails the typecheck instead of printing a raw code.
  */
 
 import { BRAND } from "../../lib/brand.ts";
+import type {
+  PreflightBlockingCode,
+  PreflightNotReportedReason,
+  PreflightReferenceSource,
+} from "../../lib/x402/trust-api/preflight.ts";
+import { PREFLIGHT_MEANING_SENTENCE } from "../../lib/x402/trust-api/preflight-schema.ts";
 import { formatUsdc6 } from "./format.ts";
 import {
   LEGACY_NOT_REPORTED,
@@ -41,10 +53,9 @@ export const PASS_DOES_NOT_MEAN = [
   `${BRAND.name} never pays and never holds funds. You sign every payment in your own x402 client.`,
 ] as const;
 
-/** What preflight.result "pass" means, word for word as the API contract's
- *  preflight.meaning. Shown on /developers and in the field reference. */
-export const PREFLIGHT_MEANING =
-  "pass means no concrete reason not to pay was found. It is not an endorsement of the seller and does not test delivery after payment. Veyra never pays and never holds funds; payment happens in your own x402 client under your own rules.";
+/** What preflight.result "pass" means: the API's own sentence, the one every
+ *  answer carries as preflight.meaning. Shown on /developers. */
+export const PREFLIGHT_MEANING = PREFLIGHT_MEANING_SENTENCE;
 
 /**
  * What a check sends, without a count: a verdict makes several unpaid
@@ -69,7 +80,7 @@ export const CONDITION_SENTENCE: Record<string, string> = {
   over_budget: "The quoted price must be within your budget.",
   payto_differs_from_catalog: "The live payee must match the payee in the catalogue listing.",
   payto_differs_from_last_check: "The live payee must match the payee from Veyra's last saved check.",
-};
+} satisfies Record<PreflightBlockingCode, string>;
 
 /** What a tripped condition means for the caller. */
 export const TRIPPED_SENTENCE: Record<string, string> = {
@@ -82,7 +93,7 @@ export const TRIPPED_SENTENCE: Record<string, string> = {
   over_budget: "The quoted price is above your budget.",
   payto_differs_from_catalog: "The live payee is not the payee in the catalogue listing.",
   payto_differs_from_last_check: "The live payee is not the payee Veyra saw at its last saved check.",
-};
+} satisfies Record<PreflightBlockingCode, string>;
 
 /** Why a condition was not measured. */
 export const REASON_LABEL: Record<string, string> = {
@@ -93,7 +104,7 @@ export const REASON_LABEL: Record<string, string> = {
   price_unknown: "price quoted per request",
   not_applicable: "not applicable",
   [LEGACY_NOT_REPORTED]: "not reported by the API",
-};
+} satisfies Record<PreflightNotReportedReason | typeof LEGACY_NOT_REPORTED, string>;
 
 export const STATUS_LABEL: Record<ConditionStatus, string> = {
   clear: "clear",
@@ -110,10 +121,11 @@ export const LEGEND = {
 const REFERENCE_SOURCE: Record<string, string> = {
   arc_offer_index: "catalogue listing",
   arc_offer_checks: "last saved check",
+  // No longer produced; older answers can still carry it.
   x402_endpoint_observations: "earlier observation",
   caller_budget: "your budget",
   arc_mainnet: "Arc Mainnet USDC",
-};
+} satisfies Record<PreflightReferenceSource, string>;
 
 export function referenceSourceLabel(source: string): string {
   return REFERENCE_SOURCE[source] ?? source.replaceAll("_", " ");

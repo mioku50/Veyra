@@ -51,11 +51,18 @@ import {
   observationsLine,
   payeeSentence,
   reasonLabel,
+  referenceSourceLabel,
   tallyLine,
   verdictSentences,
 } from "../components/instrument/plain-language.ts";
 import { HOME_LEDE } from "../lib/home-metadata.ts";
 import { payeeDataLine, readStateView } from "../components/instrument/state-view.ts";
+import {
+  PREFLIGHT_MEANING_SENTENCE,
+  PUBLISHED_NOT_REPORTED_REASONS,
+  PUBLISHED_PREFLIGHT_CODES,
+  PUBLISHED_REFERENCE_SOURCES,
+} from "../lib/x402/trust-api/preflight-schema.ts";
 import {
   PREFLIGHT_BLOCKING_CODES,
   PREFLIGHT_PASS_DISCLAIMER,
@@ -590,10 +597,22 @@ for (const file of [...filesUnder(GROUP), resolve(root, "components/home/endpoin
 
 // The readout renders inside a client component: nothing it imports may pull
 // in server-only modules (lib/erc8004 brings viem, identity.ts imports it).
+const IMPORT_FREE_LIB = ["../../lib/brand.ts", "../../lib/x402/trust-api/preflight-schema.ts"];
 for (const name of ["verdict-view.ts", "plain-language.ts", "format.ts", "readout-panel.tsx", "stamp.tsx", "fold.tsx",
   "breakable.tsx", "no-answer-panel.tsx", "block-strip.tsx", "code-block.tsx", "integration-tabs.tsx", "integration-snippets.ts"]) {
   const source = read(`components/instrument/${name}`);
   assert(!/from "(@\/lib|\.\/identity)/.test(source), `${name} imports a server module`);
+  // Outside the folder they import only modules that have no imports of their
+  // own (the brand and the API's published preflight schema), or types, which
+  // are erased. That keeps the API's constants the single source without
+  // pulling server code into the client bundle.
+  for (const match of source.matchAll(/^import (type )?[^;]*? from "(\.\.\/[^"]+)";/gm)) {
+    if (match[1]) continue;
+    assert(IMPORT_FREE_LIB.includes(match[2]), `${name} imports ${match[2]}, which is not an import-free module`);
+  }
+}
+for (const lib of IMPORT_FREE_LIB) {
+  assert(!/^import /m.test(read(lib.replace("../../", ""))), `${lib} must stay free of imports`);
 }
 
 /* ── Check form ── */
@@ -646,10 +665,19 @@ console.log("[instrument-ui-test] passed: readout state mapping (legacy, contrac
 
 /* ── The real preflight, read through the UI reader ──
    After the merge with the safety track the API builds preflight.checks. The
-   reader keeps local constants (it imports nothing), so they are pinned here to
-   the server's, and real builder output is fed through readVerdictView. */
+   reader takes its code and reason lists and the meaning sentence from the
+   API's published schema (an import-free module), pinned here to the engine's
+   own exports, and real builder output is fed through readVerdictView. */
+assert.equal(CONTRACT_BLOCKING_CODES, PUBLISHED_PREFLIGHT_CODES, "the reader uses the API's code list itself, not a copy");
+assert.equal(NOT_REPORTED_REASONS, PUBLISHED_NOT_REPORTED_REASONS, "the reader uses the API's reason list itself, not a copy");
+assert.equal(PREFLIGHT_MEANING, PREFLIGHT_MEANING_SENTENCE, "the readout uses the API's meaning sentence itself, not a copy");
 assert.deepEqual([...CONTRACT_BLOCKING_CODES], [...PREFLIGHT_BLOCKING_CODES], "the UI's condition list is the API's, in order");
 assert.equal(PREFLIGHT_MEANING, PREFLIGHT_PASS_DISCLAIMER, "the UI says what pass means in the API's words");
+// Words for every code, reason and source the API publishes, and none it does not.
+assert.deepEqual(Object.keys(CONDITION_SENTENCE).sort(), [...PUBLISHED_PREFLIGHT_CODES].sort());
+assert.deepEqual(Object.keys(TRIPPED_SENTENCE).sort(), [...PUBLISHED_PREFLIGHT_CODES].sort());
+assert.deepEqual(Object.keys(REASON_LABEL).filter((key) => key !== LEGACY_NOT_REPORTED).sort(), [...PUBLISHED_NOT_REPORTED_REASONS].sort());
+for (const source of PUBLISHED_REFERENCE_SOURCES) assert.notEqual(referenceSourceLabel(source), source.replaceAll("_", " "), `${source} has a label`);
 
 const LIVE = "0x" + "1f3a".repeat(10);
 const OTHER = "0x" + "9c20".repeat(10);

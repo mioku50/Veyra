@@ -18,10 +18,18 @@
  * do not. Every new field is optional here, and a missing one degrades to
  * "not reported" rather than to a claim that a comparison ran.
  *
- * This file imports nothing, so the node tests can load it directly.
+ * Its only import is the API's published preflight schema, a module with no
+ * imports of its own, so the node tests load this file directly and a client
+ * component can use it without pulling in server code.
  */
 
-/** The eight block conditions every server reports through preflight.blocking. */
+import {
+  PUBLISHED_NOT_REPORTED_REASONS,
+  PUBLISHED_PREFLIGHT_CODES,
+} from "../../lib/x402/trust-api/preflight-schema.ts";
+
+/** The eight block conditions a server that predates preflight.checks reports
+ *  through preflight.blocking. Frozen: it describes those older answers. */
 export const LEGACY_BLOCKING_CODES = [
   "endpoint_unreachable",
   "no_402_response",
@@ -33,28 +41,12 @@ export const LEGACY_BLOCKING_CODES = [
   "payto_differs_from_last_check",
 ] as const;
 
-/** The nine conditions of the preflight.checks contract, in its fixed order. */
-export const CONTRACT_BLOCKING_CODES = [
-  "endpoint_unreachable",
-  "no_402_response",
-  "challenge_unparseable",
-  "critical_failure",
-  "arc_mainnet_usdc_missing",
-  "multiple_arc_offers",
-  "over_budget",
-  "payto_differs_from_catalog",
-  "payto_differs_from_last_check",
-] as const;
+/** The conditions of the preflight.checks contract, in its fixed order: the
+ *  API's own list (the trust API tests pin it to PREFLIGHT_BLOCKING_CODES). */
+export const CONTRACT_BLOCKING_CODES = PUBLISHED_PREFLIGHT_CODES;
 
 /** Why a condition was not measured, as the API names it. */
-export const NOT_REPORTED_REASONS = [
-  "no_catalog_reference",
-  "no_saved_check",
-  "reference_unavailable",
-  "precondition_failed",
-  "price_unknown",
-  "not_applicable",
-] as const;
+export const NOT_REPORTED_REASONS = PUBLISHED_NOT_REPORTED_REASONS;
 
 /** The reason this reader uses when the API predates preflight.checks. */
 export const LEGACY_NOT_REPORTED = "not_reported_by_api";
