@@ -8,8 +8,10 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 
 /**
- * The live figures, labelled kind:"live" with computedAt, from the same cached
- * object /state renders. `?month=YYYY-MM` serves that month's stored snapshot
+ * The live figures, labelled kind:"live" with computedAt, computed by the same
+ * function /state renders from. Each is recomputed every 10 minutes on its own
+ * schedule, so the two can be a few minutes apart; computedAt says which
+ * reading this is. `?month=YYYY-MM` serves that month's stored snapshot
  * instead, labelled kind:"snapshot", so the two are never confused.
  */
 export async function GET(request: NextRequest) {

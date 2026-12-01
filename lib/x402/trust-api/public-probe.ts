@@ -97,8 +97,41 @@ export function isArcMainnetNetwork(network: unknown): boolean {
   if (typeof network !== "string") return false;
   const value = network.trim().toLowerCase();
   if (value === ARC_MAINNET_NETWORK) return true;
-  const chain = /^eip155:(.*)$/.exec(value);
+  /* [\s\S], not ".": parseInt reads "5042\nx" as 5042 too. */
+  const chain = /^eip155:([\s\S]*)$/.exec(value);
   return chain !== null && Number.parseInt(chain[1], 10) === ARC_MAINNET_CHAIN_ID;
+}
+
+/**
+ * The text a JavaScript x402 client reads from a seller value when it coerces
+ * it, as String() or a RegExp test does: a list reads as its entries joined
+ * with commas, so ["eip155:5042"] reads "eip155:5042". Null when coercing it
+ * would throw (an object with its own toString, which JSON cannot make a
+ * function), so no client can sign it. Nothing the seller wrote is called.
+ */
+export function clientReadText(value: unknown, depth = 0): string | null {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  if (depth > 8) return null;
+  if (Array.isArray(value)) {
+    const parts: string[] = [];
+    for (const item of value) {
+      if (item === null || item === undefined) {
+        parts.push("");
+        continue;
+      }
+      const part = clientReadText(item, depth + 1);
+      if (part === null) return null;
+      parts.push(part);
+    }
+    return parts.join(",");
+  }
+  if (typeof value === "object") {
+    return Object.prototype.hasOwnProperty.call(value, "toString") ? null : "[object Object]";
+  }
+  return null;
 }
 
 function arcOfferFrom(raw: Record<string, unknown>, x402Version: number | null): ArcOfferInput {
@@ -123,8 +156,9 @@ function arcOfferFrom(raw: Record<string, unknown>, x402Version: number | null):
 /**
  * Every Arc mainnet accept a client could be asked to sign, from the
  * PAYMENT-REQUIRED header and the body together, whatever its scheme, asset,
- * amount notation or address checksum. An accept whose payee or amount cannot
- * be read, and a channel that cannot be read at all, are kept as unreadable
+ * amount notation or address checksum, and whatever type its network is
+ * written as (see clientReadText). An accept whose payee or amount cannot be
+ * read, and a channel that cannot be read at all, are kept as unreadable
  * offers rather than dropped: the preflight blocks on them.
  */
 export function arcOffersIn(
@@ -142,7 +176,7 @@ export function arcOffersIn(
       continue;
     }
     for (const raw of channel.accepts) {
-      if (isArcMainnetNetwork(raw.network)) offers.push(arcOfferFrom(raw, channel.x402Version));
+      if (isArcMainnetNetwork(clientReadText(raw.network))) offers.push(arcOfferFrom(raw, channel.x402Version));
     }
   }
   return offers;

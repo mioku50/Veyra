@@ -7,11 +7,13 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { DEFAULT_VERDICT_TIMEOUT_MS, guardedFetch, VeyraBlockedError } from "../sdk/x402-guard/src/index.ts";
 import { setByoaClientForTesting } from "../lib/byoa/service.ts";
 import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../lib/wallet/arc.ts";
-import { trustApiError } from "../lib/x402/trust-api/http.ts";
+import { publicVerdict, trustApiError } from "../lib/x402/trust-api/http.ts";
 import { PREFLIGHT_BLOCKING_CODES, PREFLIGHT_PASS_DISCLAIMER } from "../lib/x402/trust-api/preflight.ts";
-import { computeTrustApiVerdict } from "../lib/x402/trust-api/verdict.ts";
+import { TrustApiError } from "../lib/x402/trust-api/resource.ts";
+import { computeTrustApiVerdict, PUBLIC_VERDICT_DEADLINE_MS } from "../lib/x402/trust-api/verdict.ts";
 
 const sellerUrl = "https://seller.example.test/agent/json-repair";
 const payTo = "0x1111111111111111111111111111111111111111";
@@ -190,4 +192,161 @@ test("an unexpected failure is 503 unavailable without preflight", async () => {
   const body = await response.json() as Body;
   assert.equal(body.error.code, "unavailable");
   assert.equal(body.preflight, undefined);
+});
+
+/* ---- a 402 that breaks the reader is refused, never answered with 503 ---- */
+
+const poison = { toString: "not a function" };
+const oddValues: unknown[] = [null, 0, -1, 1e308, "", " ", "x".repeat(5000), [], [[]], {}, poison, true,
+  "9".repeat(20000), `0x${"f".repeat(5000)}`, ["a", 1], [poison], [ARC_MAINNET_NETWORK]];
+const sellerFields = ["scheme", "network", "asset", "payTo", "amount", "maxAmountRequired", "maxTimeoutSeconds", "extra", "outputSchema"];
+
+/** Whatever the public verdict does with this 402, as a status: 200, or the refusal's status. Anything else is thrown. */
+async function outcome(reply: () => Response): Promise<number> {
+  setByoaClientForTesting(quietDb);
+  try {
+    await computeTrustApiVerdict({
+      resource: sellerUrl, method: "GET", budgetUsdc: 1, now, publicArc: true, arcIndexReference: {}, probeFetchImpl: async () => reply(),
+    });
+    return 200;
+  } catch (error) {
+    if (error instanceof TrustApiError) return error.status;
+    throw error;
+  } finally {
+    setByoaClientForTesting(null);
+  }
+}
+
+test("R2-C1: no seller-written value makes the verdict fail with anything but an answer or a refusal", async () => {
+  const failures: string[] = [];
+  for (const field of sellerFields) {
+    for (const value of oddValues) {
+      for (const accepts of [[{ ...arcAccept, [field]: value }], [arcAccept, { ...arcAccept, payTo: `0x${"2".repeat(40)}`, [field]: value }]]) {
+        for (const reply of [
+          () => challenge402(accepts),
+          () => Response.json({ x402Version: 1, accepts }, { status: 402 }),
+        ]) {
+          try {
+            await outcome(reply);
+          } catch (error) {
+            failures.push(`${field}=${JSON.stringify(value)?.slice(0, 24)}: ${error instanceof Error ? error.name : String(error)}`);
+          }
+        }
+      }
+    }
+  }
+  for (const extra of [{ name: poison }, { name: [ARC_MAINNET_NETWORK] }]) {
+    try {
+      await outcome(() => challenge402([{ ...arcAccept, extra }]));
+    } catch (error) {
+      failures.push(`extra.name: ${error instanceof Error ? error.name : String(error)}`);
+    }
+  }
+  assert.deepEqual([...new Set(failures)].slice(0, 10), []);
+});
+
+test("a 402 reply that breaks the reader is 422 no_payable_challenge with a block preflight, not 503", async () => {
+  // Stands in for any reader failure the seller's answer could cause.
+  const broken = () => ({
+    status: 402,
+    headers: { get() { throw new TypeError("reader failed"); }, has: () => false },
+    text: async () => "{}",
+  }) as unknown as Response;
+  const { status, body } = await refusal({ probeFetchImpl: async () => broken() });
+  assert.equal(status, 422);
+  assert.equal(body.error.code, "no_payable_challenge");
+  assertRefusalPreflight(body, "challenge_unparseable", 2);
+});
+
+test("R2-C2: a poisoned side accept never makes the guard fail open: the route answers with a preflight, and allow mode releases only the evaluated accept or blocks", async () => {
+  const evil = "0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359";
+  const verdictUrl = "https://veyra.example/api/x402/v1/verdict";
+  const arcToEvil = { ...arcAccept, payTo: evil, extra: { name: "USDC", version: "2" } };
+  const poisonedOnBase = { ...arcAccept, scheme: poison, network: "eip155:8453" };
+  const listOnArc = { ...arcAccept, network: [ARC_MAINNET_NETWORK], payTo: `0x${"2".repeat(40)}` };
+
+  /** The route: the verdict serialised as it is, or trustApiError on whatever it throws. */
+  async function route(reply: () => Response): Promise<{ status: number; body: string }> {
+    setByoaClientForTesting(quietDb);
+    try {
+      const verdict = await computeTrustApiVerdict({
+        resource: sellerUrl, method: "GET", budgetUsdc: 1, now, publicArc: true, arcIndexReference: {}, probeFetchImpl: async () => reply(),
+      });
+      return { status: 200, body: JSON.stringify({ ...publicVerdict(verdict), signed: false, clearance: null }) };
+    } catch (error) {
+      const response = trustApiError(error);
+      return { status: response.status, body: await response.text() };
+    } finally {
+      setByoaClientForTesting(null);
+    }
+  }
+  const guarded = (reply: () => Response, answer: { status: number; body: string }) => guardedFetch(sellerUrl, { method: "GET" }, {
+    budgetUsdc: 1,
+    verdictUrl,
+    onVeyraUnavailable: "allow",
+    fetchImpl: (async (url: RequestInfo | URL) => String(url) === verdictUrl
+      ? new Response(answer.body, { status: answer.status, headers: { "content-type": "application/json" } })
+      : reply()) as typeof fetch,
+  });
+
+  // A poisoned accept on another network beside one Arc offer: a pass for that offer, and only it is released.
+  const sideOnly = () => challenge402([arcToEvil, poisonedOnBase]);
+  const passed = await route(sideOnly);
+  assert.equal(passed.status, 200, passed.body);
+  assert.equal(JSON.parse(passed.body).preflight.result, "pass");
+  const released = await guarded(sideOnly, passed);
+  const header = JSON.parse(Buffer.from(released.headers.get("payment-required") ?? "", "base64").toString("utf8"));
+  assert.deepEqual(header.accepts, [arcToEvil]);
+
+  // With an Arc accept whose network is a list as well: a block, and allow mode still blocks.
+  const withList = () => challenge402([arcToEvil, poisonedOnBase, listOnArc]);
+  const blocked = await route(withList);
+  assert.notEqual(blocked.status, 503, blocked.body);
+  assert.equal(JSON.parse(blocked.body).preflight?.result, "block");
+  await assert.rejects(guarded(withList, blocked), (error: unknown) => {
+    assert(error instanceof VeyraBlockedError);
+    assert.equal(error.unavailable, false, "a block, never Veyra unavailable");
+    return true;
+  });
+});
+
+/* ---- one deadline for the seller, below the guard's timeout ---- */
+
+test("R2-T1: a seller slow on every read gets a 502 refusal at the verdict's deadline, before the guard gives up", async () => {
+  // The guard waits 20 s by default; the verdict reads the seller for at most 10 s, plus its reference reads (3 s).
+  assert.ok(PUBLIC_VERDICT_DEADLINE_MS + 5_000 <= DEFAULT_VERDICT_TIMEOUT_MS,
+    `deadline ${PUBLIC_VERDICT_DEADLINE_MS} ms against the guard's ${DEFAULT_VERDICT_TIMEOUT_MS} ms`);
+
+  // Each read takes 200 ms, inside any per-read limit; together they outlast a 300 ms deadline.
+  let reads = 0;
+  const started = performance.now();
+  const slow = await refusal({
+    deadlineMs: 300,
+    probeFetchImpl: async (_url, init) => {
+      reads += 1;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 200);
+        init.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(init.signal?.reason); }, { once: true });
+      });
+      return challenge402([arcAccept]);
+    },
+  });
+  const elapsed = performance.now() - started;
+  assert.equal(slow.status, 502);
+  assert.equal(slow.body.error.code, "endpoint_unreachable");
+  assertRefusalPreflight(slow.body, "endpoint_unreachable", 0);
+  assert.equal(reads, 2, "the first read answered; the scored probe ran out of time");
+  assert.ok(elapsed < 1_500, `answered after ${Math.round(elapsed)} ms`);
+
+  // A read that never settles and ignores the signal (a stalled DNS lookup, say) is cut off as well.
+  const keepAlive = setInterval(() => {}, 50);
+  try {
+    const stalledAt = performance.now();
+    const stalled = await refusal({ deadlineMs: 300, probeFetchImpl: () => new Promise<Response>(() => {}) });
+    assert.equal(stalled.status, 502);
+    assertRefusalPreflight(stalled.body, "endpoint_unreachable", 0);
+    assert.ok(performance.now() - stalledAt < 1_500);
+  } finally {
+    clearInterval(keepAlive);
+  }
 });

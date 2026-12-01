@@ -11,6 +11,10 @@ import { callerKey, consumeFreeCall } from "@/lib/x402/trust-api/rate-limit";
 import { computeTrustApiVerdict } from "@/lib/x402/trust-api/verdict";
 
 export const dynamic = "force-dynamic";
+/* Above the verdict's own deadline for the seller (PUBLIC_VERDICT_DEADLINE_MS,
+   10 s) plus its reference reads, so a slow seller gets the 502 refusal with
+   a block preflight, not a platform timeout without one. */
+export const maxDuration = 30;
 
 /**
  * Free. One endpoint in, one answer out: should an agent pay this counterparty.

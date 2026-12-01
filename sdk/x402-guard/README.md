@@ -23,7 +23,8 @@ The guard also blocks, before asking Veyra:
 
 And after a pass, when the seller's live `402` does not hold what Veyra evaluated:
 
-- `challenge_mismatch`: no accept matches the evaluated offer, or the `402` carries more than one distinct Arc mainnet USDC offer. An accept whose `amount` and `maxAmountRequired` differ does not match: a v2 client signs one and a v1 client the other.
+- `challenge_mismatch`: no accept matches the evaluated offer, or the `402` carries more than one distinct Arc mainnet USDC offer. An accept whose `amount` and `maxAmountRequired` differ does not match: a v2 client signs one and a v1 client the other. Every amount an accept states must be a plain decimal figure within your `budgetUsdc`.
+- `challenge_mismatch` too when the verdict contradicts itself or your budget: `preflight.offer` names another payee than `payTo`, or another amount than `priceUsdc`, or an amount above `budgetUsdc`. The guard does not rely on the server alone to keep your budget.
 - `challenge_unreadable`: a `PAYMENT-REQUIRED` header is present but is not a base64 JSON challenge with an `accepts` array (it is never passed through), or neither the header (x402 v2) nor the body (x402 v1) has readable accepts.
 
 When Veyra was quoted `0` for its empty probe (per-request pricing), an Arc accept from the same payee is released only if every amount it states is within your `budgetUsdc`.
@@ -37,6 +38,8 @@ Each verdict carries `preflight.checks`: one entry per block condition, in a fix
 ## Fail-open is opt-in
 
 `onVeyraUnavailable` defaults to `"block"`. With `"allow"`, when Veyra cannot answer, the guard returns the **raw, unfiltered** `402`: it is fail-open, and your client may then pay any accept it likes. A refusal from Veyra still blocks, including `502 endpoint_unreachable` with its block preflight. A cancel through your own `AbortSignal` is passed through as the abort, never turned into `allow`.
+
+`verdictTimeoutMs` defaults to 20 seconds (`DEFAULT_VERDICT_TIMEOUT_MS`). Veyra gives a seller 10 seconds in all to answer its reads, then answers `502 endpoint_unreachable` with a block preflight, so a slow seller is refused before the guard gives up. Keep `verdictTimeoutMs` well above 10 seconds: when the guard gives up first, a slow seller counts as "Veyra unavailable", and `"allow"` then returns the raw `402`.
 
 ## Example: wrapping an x402 `fetch` client
 
@@ -77,11 +80,12 @@ The behaviour changes in ways callers of 0.1.0 can notice, so this is a minor re
 
 - On pass, the returned `402` holds only the evaluated Arc accept, in the `PAYMENT-REQUIRED` header and in the body. 0.1.0 returned the seller's `402` untouched.
 - Every amount an accept states must match: an accept whose `amount` and `maxAmountRequired` differ is a `challenge_mismatch`.
+- `preflight.offer` must agree with the verdict's `payTo` and `priceUsdc` and stay within `budgetUsdc`; otherwise nothing is released.
 - A `PAYMENT-REQUIRED` header that cannot be decoded, or whose `accepts` is not an array, is `challenge_unreadable`. It is never passed through.
 - Any `4xx` refusal from Veyra is a block, even with `onVeyraUnavailable: "allow"`, and so is a `5xx` that carries a block preflight (`502 endpoint_unreachable`). 0.1.0 treated refusals as "Veyra unavailable".
 - A security challenge page is reported as `unavailableReason: "security_challenge"`.
 - The real request method is checked. `PUT`, `PATCH`, `DELETE` and `HEAD` are blocked instead of being checked as `GET`.
-- The caller's `AbortSignal` is combined with the verdict timeout.
+- The caller's `AbortSignal` is combined with the verdict timeout, which now defaults to 20 seconds (it was 15).
 - `preflight.checks`, `summary`, `offer`, `meaning` and `evaluatedAt` are typed. `VeyraBlockedError` gains `checks`, `status`, `refusalCode` and `unavailableReason`.
 
 Apache-2.0. See `LICENSE`.
