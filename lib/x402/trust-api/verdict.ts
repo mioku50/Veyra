@@ -14,7 +14,7 @@ import {
   type PreflightRefState,
   type VerdictPreflight,
 } from "./preflight.ts";
-import { arcOfferPairs, arcPaymentOptions, readPublicArcChallenge, type ArcOfferPair } from "./public-probe.ts";
+import { arcOffersIn, arcPaymentOptions, readPublicArcChallenge } from "./public-probe.ts";
 import { getAddress, isAddress, zeroAddress, type Hex } from "viem";
 import { BRAND } from "../../brand.ts";
 import { hashCanonical } from "../../counterparty-selection/canonical.ts";
@@ -28,6 +28,7 @@ import {
   buildX402ProbeEvidence,
   probeX402Resource,
   X402_PROBE_VERSION,
+  type ChallengeChannels,
 } from "../../providers/x402-probe.ts";
 import type { TrustDecision } from "../../trust-gate/types.ts";
 import { TRUST_DECISION_EXPIRY_SECONDS, TRUST_POLICY_VERSION } from "../../trust-gate/types.ts";
@@ -550,10 +551,12 @@ export async function computeTrustApiVerdict(input: {
     accept: baselineAccept,
     docsUrl: bootstrapDocsUrl,
   });
-  /* Keep what the scored probe was offered: on the public route every Arc
-     mainnet USDC accept, so a second Arc offer in the same 402 cannot hide
-     behind the one that was scored. */
+  /* Keep what the scored probe was offered. On the public route that is the
+     scorable Arc mainnet USDC accepts, plus both challenge channels as the
+     probe read them, so a second Arc offer cannot hide behind the scored one
+     in any notation, scheme, asset or channel. */
   let probeAccepts: Record<string, unknown>[] = [];
+  let probeChannels: ChallengeChannels | null = null;
   const probe = await probeX402Resource(expectation, {
     fetchImpl: input.probeFetchImpl,
     now,
@@ -561,6 +564,7 @@ export async function computeTrustApiVerdict(input: {
       probeAccepts = publicChallenge ? arcPaymentOptions(accepts) : accepts;
       return probeAccepts;
     },
+    observeChannels: (channels) => { probeChannels = channels; },
   });
 
   void recordEndpointObservation({
@@ -673,8 +677,8 @@ export async function computeTrustApiVerdict(input: {
   const lastObservationPriceRaw = lastObservation?.observed_price_usdc !== null && lastObservation?.observed_price_usdc !== undefined
     ? Number(lastObservation.observed_price_usdc)
     : null;
-  const arcOffers: ArcOfferPair[] = publicChallenge
-    ? [...publicChallenge.arcOffers, ...arcOfferPairs(probeAccepts.map((raw) => readAccept(raw)))]
+  const arcOffers = publicChallenge
+    ? [...publicChallenge.arcOffers, ...arcOffersIn(probeChannels)]
     : [];
   const preflight = buildVerdictPreflight({
     probe: {

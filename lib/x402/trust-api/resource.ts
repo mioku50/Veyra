@@ -13,6 +13,8 @@ import {
   decodePaymentRequiredHeader,
   parseChallengeAccepts,
   readAcceptAmount,
+  readChallengeChannels,
+  type ChallengeChannels,
   type X402ProbeExpectation,
 } from "../../providers/x402-probe.ts";
 import { fetchWithSsrfProtection } from "../../seller/ssrf.ts";
@@ -114,7 +116,7 @@ export type ObservedAccept = {
  * Reads one accept. `options.x402Version` is the version its challenge
  * declares: v1 clients sign maxAmountRequired, v2 clients amount. When an
  * accept states both and they differ it is priced at the larger figure, never
- * the smaller (see acceptPriceAtomic).
+ * the smaller (see acceptPriceAtomic); the public preflight blocks it anyway.
  * Takes an options object, so `accepts.map(readAccept)` stays harmless.
  */
 export function readAccept(raw: Record<string, unknown>, options?: { x402Version?: number | null }): ObservedAccept {
@@ -156,7 +158,13 @@ export async function readX402Challenge(
   resource: string,
   method: ProbeMethod,
   fetchImpl?: (url: string, init: RequestInit) => Promise<Response>,
-): Promise<{ accepts: ObservedAccept[]; httpStatus: number | null; docsUrl: string | null }> {
+): Promise<{
+  accepts: ObservedAccept[];
+  httpStatus: number | null;
+  docsUrl: string | null;
+  /** Both places the challenge can be, read whichever one `accepts` came from. */
+  channels: ChallengeChannels | null;
+}> {
   const doFetch = fetchImpl
     ?? ((url: string, init: RequestInit) => fetchWithSsrfProtection(url, init, {
       maxTimeoutMs: X402_PROBE_LIMITS.timeoutMs,
@@ -174,27 +182,27 @@ export async function readX402Challenge(
   try {
     response = await doFetch(resource, init);
   } catch {
-    return { accepts: [], httpStatus: null, docsUrl: null };
+    return { accepts: [], httpStatus: null, docsUrl: null, channels: null };
   }
 
-  const headerChallenge = decodePaymentRequiredHeader(response.headers.get("payment-required"));
+  const headerValue = response.headers.get("payment-required");
+  const headerChallenge = decodePaymentRequiredHeader(headerValue);
   const header = parseChallengeAccepts(headerChallenge);
-  let parsed = header;
-  let challenge: unknown = headerChallenge;
-  if (!parsed) {
-    try {
-      challenge = JSON.parse(await response.text());
-      parsed = parseChallengeAccepts(challenge);
-    } catch {
-      parsed = null;
-      challenge = null;
-    }
+  /* The body is read even when the header is scored: a v1 client reads it. */
+  let body: unknown = null;
+  try {
+    body = JSON.parse(await response.text());
+  } catch {
+    body = null;
   }
+  const parsed = header ?? parseChallengeAccepts(body);
+  const challenge: unknown = header ? headerChallenge : body;
   const x402Version = challengeVersion(challenge);
   return {
     accepts: (parsed ?? []).map((raw) => readAccept(raw, { x402Version })),
     httpStatus: response.status,
     docsUrl: challengeDocsUrl(challenge),
+    channels: response.status === 402 ? readChallengeChannels(headerValue, body) : null,
   };
 }
 

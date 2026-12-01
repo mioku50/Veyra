@@ -203,6 +203,53 @@ export function challengeVersion(challenge: unknown): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
+/** One place a 402 carries its challenge. */
+export type ChallengeChannel = {
+  x402Version: number | null;
+  /** Every object listed under `accepts` or `paymentRequirements`; empty when it lists none. */
+  accepts: Array<Record<string, unknown>>;
+  /** Set when the channel is there but cannot be read as a challenge. */
+  unreadable?: string;
+};
+
+export type ChallengeChannels = {
+  /** The PAYMENT-REQUIRED header (x402 v2); null when absent or blank. */
+  header: ChallengeChannel | null;
+  /** The body (x402 v1); null when it is not a JSON object. */
+  body: ChallengeChannel | null;
+};
+
+function channelOf(challenge: unknown, label: string): ChallengeChannel {
+  const value = asObject(challenge);
+  if (!value) return { x402Version: null, accepts: [], unreadable: `the ${label} is not an x402 challenge` };
+  const lists = [value.accepts, value.paymentRequirements];
+  /* An object a lenient client could still index into as if it were the list. */
+  if (lists.some((list) => list !== null && typeof list === "object" && !Array.isArray(list))) {
+    return {
+      x402Version: challengeVersion(value),
+      accepts: [],
+      unreadable: `the ${label} lists its accepts as an object instead of an array`,
+    };
+  }
+  return {
+    x402Version: challengeVersion(value),
+    accepts: lists.flatMap((list) => Array.isArray(list) ? list : [])
+      .filter((item): item is Record<string, unknown> => asObject(item) !== null),
+  };
+}
+
+/**
+ * Both places a 402 can carry its challenge, whichever one a probe scores: an
+ * x402 v2 client reads the PAYMENT-REQUIRED header and a v1 client the body,
+ * so every offer a buyer could be asked to sign is in one or the other.
+ */
+export function readChallengeChannels(paymentRequiredHeader: string | null, body: unknown): ChallengeChannels {
+  const header = paymentRequiredHeader !== null && paymentRequiredHeader.trim() !== ""
+    ? channelOf(decodePaymentRequiredHeader(paymentRequiredHeader), "PAYMENT-REQUIRED header")
+    : null;
+  return { header, body: asObject(body) ? channelOf(body, "body") : null };
+}
+
 /**
  * A seller-written amount, quoted only when it is written like a number. Any
  * other text is described, not repeated, because answers reach agents' context.
@@ -272,8 +319,8 @@ export function readAcceptAmount(accept: Record<string, unknown>, x402Version?: 
 /**
  * The atomic figure to price an accept at, or null when no plain decimal
  * figure can be read. When amount and maxAmountRequired disagree this is the
- * larger one, never the smaller; such an accept is still unreadable (see
- * readAcceptAmount).
+ * larger one, never the smaller; such an accept is still unreadable, and the
+ * public preflight blocks it (see readAcceptAmount).
  */
 export function acceptPriceAtomic(accept: Record<string, unknown>, x402Version?: number | null): string | null {
   const read = readAcceptAmount(accept, x402Version);
@@ -402,6 +449,8 @@ export async function probeX402Resource(
     now?: Date;
     timeoutMs?: number;
     filterAccepts?: (accepts: Record<string, unknown>[]) => Record<string, unknown>[];
+    /** Called on a 402 with both challenge channels, not only the one that is scored. */
+    observeChannels?: (channels: ChallengeChannels) => void;
   } = {},
 ): Promise<X402ProbeResult> {
   const startedAtDate = options.now ?? new Date();
@@ -465,6 +514,8 @@ export async function probeX402Resource(
   const bodyChallenge = respondedWith402 && !headerChallenge
     ? parseChallengeAccepts(parsedBody)
     : null;
+  /* Only one channel is scored, but a client may read the other one. */
+  if (respondedWith402) options.observeChannels?.(readChallengeChannels(paymentRequiredHeader, parsedBody));
   const scoredVersion = challengeVersion(headerChallenge ? rawHeaderChallenge : parsedBody);
   const parsedAccepts = headerChallenge ?? bodyChallenge;
   const accepts = parsedAccepts && options.filterAccepts

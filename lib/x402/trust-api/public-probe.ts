@@ -1,7 +1,8 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import { isAddress, zeroAddress } from "viem";
 import { readCircleCatalogue } from "../../discovery/catalogues.ts";
-import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.ts";
+import { readAcceptAmount, type ChallengeChannels } from "../../providers/x402-probe.ts";
+import { ARC_MAINNET_CHAIN_ID, ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.ts";
 import {
   normalizeResourceUrl,
   parseProbeMethod,
@@ -12,7 +13,7 @@ import {
   type ObservedAccept,
   type ProbeMethod,
 } from "./resource.ts";
-import { buildRefusalPreflight } from "./preflight.ts";
+import { buildRefusalPreflight, type ArcOfferInput } from "./preflight.ts";
 
 const METHOD_CACHE_MS = 5 * 60_000;
 const CATALOGUE_TIMEOUT_MS = 3_500;
@@ -75,12 +76,76 @@ export function arcPaymentOptions(accepts: Record<string, unknown>[]): Record<st
 
 export type ArcOfferPair = { payTo: string; amountAtomic: string };
 
-/** Every Arc mainnet USDC accept, as the (payee, amount) pair a client would sign. */
+/**
+ * The scorable Arc mainnet USDC accepts only, as (payee, amount) pairs.
+ * @deprecated Counts too little to stand for the offers in a 402: use arcOffersIn.
+ */
 export function arcOfferPairs(accepts: ObservedAccept[]): ArcOfferPair[] {
   return accepts.filter(isArcPaymentOption).map((accept) => ({
     payTo: accept.payTo.toLowerCase(),
     amountAtomic: accept.amountAtomic,
   }));
+}
+
+/**
+ * Whether an x402 client could read this network as Arc mainnet. The CAIP-2
+ * id is the only name it has: @x402/evm 2.6.0 lists no v1 alias for chain 5042
+ * (EVM_NETWORK_CHAIN_ID_MAP), and its v2 client reads any "eip155:<n>" with
+ * parseInt, so "eip155:05042" signs on Arc mainnet as well.
+ */
+export function isArcMainnetNetwork(network: unknown): boolean {
+  if (typeof network !== "string") return false;
+  const value = network.trim().toLowerCase();
+  if (value === ARC_MAINNET_NETWORK) return true;
+  const chain = /^eip155:(.*)$/.exec(value);
+  return chain !== null && Number.parseInt(chain[1], 10) === ARC_MAINNET_CHAIN_ID;
+}
+
+function arcOfferFrom(raw: Record<string, unknown>, x402Version: number | null): ArcOfferInput {
+  const text = (value: unknown) => typeof value === "string" ? value.trim().toLowerCase() : "";
+  const payTo = text(raw.payTo);
+  const readablePayTo = /^0x[0-9a-f]{40}$/.test(payTo) ? payTo : "";
+  const amount = readAcceptAmount(raw, x402Version);
+  const problems = [
+    ...(readablePayTo ? [] : [payTo ? "whose payee is not an address" : "that names no payee"]),
+    ...(amount.readable ? [] : [amount.reason === "states no amount" ? "that states no amount" : `whose ${amount.reason}`]),
+  ];
+  const subject = readablePayTo ? `an Arc accept to ${readablePayTo}` : "an Arc accept";
+  return {
+    payTo: readablePayTo,
+    asset: text(raw.asset),
+    scheme: text(raw.scheme),
+    amountAtomic: amount.readable ? amount.atomic : "",
+    ...(problems.length > 0 ? { unreadable: `${subject} ${problems.join(" and ")}` } : {}),
+  };
+}
+
+/**
+ * Every Arc mainnet accept a client could be asked to sign, from the
+ * PAYMENT-REQUIRED header and the body together, whatever its scheme, asset,
+ * amount notation or address checksum. An accept whose payee or amount cannot
+ * be read, and a channel that cannot be read at all, are kept as unreadable
+ * offers rather than dropped: the preflight blocks on them.
+ */
+export function arcOffersIn(
+  channels: ChallengeChannels | null | undefined,
+  options: { unreadableChannels?: boolean } = {},
+): ArcOfferInput[] {
+  if (!channels) return [];
+  const offers: ArcOfferInput[] = [];
+  for (const channel of [channels.header, channels.body]) {
+    if (!channel) continue;
+    if (channel.unreadable) {
+      if (options.unreadableChannels !== false) {
+        offers.push({ payTo: "", asset: "", scheme: "", amountAtomic: "", unreadable: channel.unreadable });
+      }
+      continue;
+    }
+    for (const raw of channel.accepts) {
+      if (isArcMainnetNetwork(raw.network)) offers.push(arcOfferFrom(raw, channel.x402Version));
+    }
+  }
+  return offers;
 }
 
 export async function readPublicArcChallenge(input: {
@@ -93,8 +158,8 @@ export async function readPublicArcChallenge(input: {
   method: ProbeMethod;
   accept: ObservedAccept;
   docsUrl: string | null;
-  /** Every Arc mainnet USDC accept in the challenge that was read. */
-  arcOffers: ArcOfferPair[];
+  /** Every Arc mainnet accept in the 402 that was read, header and body alike (see arcOffersIn). */
+  arcOffers: ArcOfferInput[];
 }> {
   if (!input.resource.startsWith("https://")) {
     throw new TrustApiError("resource_scheme_unsupported", 400, "Use an HTTPS resource URL.");
@@ -115,6 +180,8 @@ export async function readPublicArcChallenge(input: {
   let saw402 = false;
   let sawAccepts = false;
   const offeredNetworks: string[] = [];
+  /* Arc accepts that were there but could not be evaluated, so a refusal can say so. */
+  const unscored: ArcOfferInput[] = [];
   for (const method of methods) {
     const challenge = await readX402Challenge(input.resource, method, input.fetchImpl);
     reachable ||= challenge.httpStatus !== null;
@@ -125,8 +192,9 @@ export async function readPublicArcChallenge(input: {
     offeredNetworks.push(...challenge.accepts.map((accept) => accept.network));
     const accept = selectBaselineAccept(challenge.accepts.filter(isArcPaymentOption));
     if (accept) {
-      return { method, accept, docsUrl: challenge.docsUrl, arcOffers: arcOfferPairs(challenge.accepts) };
+      return { method, accept, docsUrl: challenge.docsUrl, arcOffers: arcOffersIn(challenge.channels) };
     }
+    unscored.push(...arcOffersIn(challenge.channels, { unreadableChannels: false }));
   }
   const evaluatedAt = (input.now ?? new Date()).toISOString();
   const context = { resource: input.resource, method: preferred };
@@ -141,7 +209,7 @@ export async function readPublicArcChallenge(input: {
       "The endpoint offered no usable Arc mainnet USDC option in its live x402 challenge.", {
         ...context,
         preflight: buildRefusalPreflight({
-          stage: "no_arc_offer", evaluatedAt, httpStatus: 402, networks: offeredNetworks,
+          stage: "no_arc_offer", evaluatedAt, httpStatus: 402, networks: offeredNetworks, unscoredArcOffers: unscored,
         }),
       });
   }
