@@ -2,9 +2,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server.js";
+import { getAddress } from "viem";
 import { ARC_OPENAPI_PATH, ARC_TRUST_API, VEYRA_ARC_PAY_TO } from "../lib/x402/trust-api/arc-mainnet.ts";
 import { arcTrustApiOpenApi } from "../lib/x402/trust-api/arc-openapi.ts";
-import { answerHistory, checkHistoryRequest, checkSelectRequest, historyPaymentOption } from "../lib/x402/trust-api/answers.ts";
+import {
+  answerHistory,
+  checkHistoryRequest,
+  checkSelectRequest,
+  historyPaymentOption,
+  payeesMovedSinceSavedCheck,
+  savedCheckKeysFor,
+  selectAnswer,
+} from "../lib/x402/trust-api/answers.ts";
+import { setByoaClientForTesting } from "../lib/byoa/service.ts";
+import type { MarketplaceSelection } from "../lib/counterparty-selection/marketplace.ts";
+import { loadSavedCheckPayees } from "../lib/x402/trust-api/verdict.ts";
 import type { EndpointObservationRow } from "../lib/x402/trust-api/observations.ts";
 import {
   buildTrustApiCatalog,
@@ -14,7 +26,7 @@ import {
 } from "../lib/x402/trust-api/catalog.ts";
 import { createHash } from "node:crypto";
 import { trustApiError } from "../lib/x402/trust-api/http.ts";
-import { TrustApiError } from "../lib/x402/trust-api/resource.ts";
+import { normalizeResourceUrl, resourceKeyFor, TrustApiError } from "../lib/x402/trust-api/resource.ts";
 import { requirementsFromKinds, withTrustApiChallenge, withTrustApiPayment, type SupportedKind } from "../lib/x402/trust-api/seller.ts";
 import { TRUST_API_PRICING } from "../lib/x402/trust-api/pricing.ts";
 import { PREFLIGHT_BLOCKING_CODES, PREFLIGHT_PASS_DISCLAIMER } from "../lib/x402/trust-api/preflight.ts";
@@ -554,6 +566,100 @@ if (VEYRA_ARC_PAY_TO !== null) {
   } finally {
     settleStubbedPayment = false;
   }
+}
+
+
+/* ---- the select allowlist leaves out a payee Veyra's saved check contradicts ---- */
+
+{
+  const payeeA = "0x" + "a".repeat(40);
+  const payeeB = "0x" + "b".repeat(40);
+  const payeeC = "0x" + "c".repeat(40);
+  const candidate = (resource: string, payTo: string) => ({
+    marketplace: { resource, method: "POST", payTo, network: "eip155:5042", priceUsdc: 0.1 },
+    probe: { reachable: true, respondedWith402: true, criticalFailure: null, catalogDrift: [] },
+  });
+  /* The catalogue and the live 402 both moved to B (so no payto_changed
+     drift), while Veyra's last saved check saw A: the verdict blocks B with
+     payto_differs_from_last_check, so the allowlist must not hold B. */
+  const selection = {
+    requestedBudgetUsdc: 1,
+    candidates: [
+      candidate("https://moved.example/api", payeeB),
+      candidate("https://steady.example/api/", payeeC),
+      candidate("https://new.example/api", payeeA),
+    ],
+  } as unknown as MarketplaceSelection;
+  const movedKey = resourceKeyFor("POST", normalizeResourceUrl("https://moved.example/api"));
+  const steadyIndexKey = resourceKeyFor("POST", "https://steady.example/api/");
+  assert.deepEqual(savedCheckKeysFor("https://steady.example/api/", "POST"),
+    [resourceKeyFor("POST", "https://steady.example/api"), steadyIndexKey], "the verdict key and the index key, slash kept");
+  assert.deepEqual(savedCheckKeysFor("https://steady.example/api/", "PUT"), []);
+
+  const asked: string[][] = [];
+  const excluded = await payeesMovedSinceSavedCheck(selection, async (keys) => {
+    asked.push([...keys]);
+    return new Map([[movedKey, payeeA], [steadyIndexKey, payeeC]]);
+  });
+  assert.equal(asked.length, 1, "one lookup for every candidate");
+  assert.ok(asked[0].includes(steadyIndexKey));
+  assert.deepEqual([...excluded], [payeeB]);
+  const answer = selectAnswer(selection, { onArc: true, unsigned: false }, excluded) as {
+    circlePolicyCommand?: { targets: string[] } | null;
+  };
+  const targetsOf = (value: typeof answer) => value.circlePolicyCommand?.targets.map((target) => target.toLowerCase());
+  assert.deepEqual(targetsOf(answer), [payeeC, payeeA], "B is left out; a steady payee and one with no saved check stay");
+  assert.deepEqual(targetsOf(selectAnswer(selection, { onArc: true, unsigned: false }) as typeof answer),
+    [payeeB, payeeC, payeeA], "without exclusions nothing changes");
+
+  // Saved checks that cannot be read leave every payee out: the allowlist fails closed.
+  for (const failing of [async () => null, async () => { throw new Error("store down"); }]) {
+    const all = await payeesMovedSinceSavedCheck(selection, failing);
+    assert.deepEqual([...all].sort(), [payeeA, payeeB, payeeC].sort());
+    assert.equal((selectAnswer(selection, { onArc: true, unsigned: false }, all) as typeof answer).circlePolicyCommand, null);
+  }
+
+  // The loader reads the saved checks that saw a payee, newest first, the first row per key.
+  type Op = unknown[];
+  const ops: Op[] = [];
+  const rows = [
+    { resource_key: movedKey, live_payee: getAddress(payeeA), checked_at: "2026-11-30T00:00:00Z" },
+    { resource_key: movedKey, live_payee: payeeB, checked_at: "2026-11-20T00:00:00Z" },
+    { resource_key: steadyIndexKey, live_payee: "not-an-address", checked_at: "2026-11-29T00:00:00Z" },
+    { resource_key: steadyIndexKey, live_payee: payeeC, checked_at: "2026-11-28T00:00:00Z" },
+  ];
+  const store = (answerWith: { data: unknown; error: unknown }) => ({
+    from: (table: string) => {
+      ops.push(["from", table]);
+      const builder: Record<string, unknown> = {};
+      for (const op of ["select", "in", "not", "order", "limit"]) {
+        builder[op] = (...args: unknown[]) => {
+          ops.push([op, ...args]);
+          return builder;
+        };
+      }
+      builder.then = (resolve: (value: unknown) => unknown) => Promise.resolve(answerWith).then(resolve);
+      return builder;
+    },
+  }) as never;
+  setByoaClientForTesting(store({ data: rows, error: null }));
+  try {
+    const saved = await loadSavedCheckPayees([movedKey, steadyIndexKey, movedKey]);
+    assert.deepEqual([...(saved ?? new Map()).entries()], [[movedKey, payeeA]], "the newest row per key decides; an unreadable newest row is not replaced by an older one");
+    assert.deepEqual(ops.find((op) => op[0] === "from"), ["from", "arc_offer_checks"]);
+    assert.deepEqual(ops.find((op) => op[0] === "in"), ["in", "resource_key", [movedKey, steadyIndexKey]]);
+    assert.deepEqual(ops.find((op) => op[0] === "not"), ["not", "live_payee", "is", null]);
+    assert.deepEqual(ops.find((op) => op[0] === "order"), ["order", "checked_at", { ascending: false }]);
+  } finally {
+    setByoaClientForTesting(null);
+  }
+  setByoaClientForTesting(store({ data: null, error: { code: "57014" } }));
+  try {
+    assert.equal(await loadSavedCheckPayees([movedKey]), null, "a failed read is reported, never an empty answer");
+  } finally {
+    setByoaClientForTesting(null);
+  }
+  assert.deepEqual([...((await loadSavedCheckPayees([])) ?? new Map()).entries()], []);
 }
 
 console.log("arc trust api: all assertions passed");

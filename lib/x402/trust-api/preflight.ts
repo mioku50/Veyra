@@ -3,7 +3,34 @@ import { isAddress, zeroAddress } from "viem";
 import { BRAND } from "../../brand.ts";
 import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.ts";
 
-/** Every condition a preflight evaluates, in the fixed order `checks` uses. */
+/**
+ * Every condition a preflight evaluates, in the fixed order `checks` uses.
+ *
+ * multiple_arc_offers (contract v1, as tightened for veyra-trust-guard 0.2.0):
+ * - An Arc offer is every accept whose network, trimmed and lowercased, is Arc
+ *   mainnet: "eip155:5042", or any "eip155:<n>" whose n parses to 5042 the way
+ *   the @x402/evm client reads it (@x402/evm 2.6.0 has no v1 name for Arc
+ *   mainnet). Offers are read from the PAYMENT-REQUIRED header and the JSON
+ *   body together, in the first read and in the scored probe: an x402 v2
+ *   client reads the header, a v1 client the body. Scheme, asset, amount
+ *   notation and address checksum do not decide whether an accept counts.
+ * - Each offer is keyed by lowercased payTo, lowercased asset, scheme and
+ *   amount (plain decimal normalised, anything else kept as written). More than
+ *   one distinct key trips the check, and the detail names the offers.
+ * - An Arc accept whose payee or amount cannot be read is never dropped. That
+ *   covers a missing amount, an amount that is not a string or number, a payee
+ *   that is not a 20-byte hex address, and amount and maxAmountRequired that
+ *   state different figures (a v2 client signs one, a v1 client the other). It
+ *   trips multiple_arc_offers, even when it is the only Arc accept, and so does
+ *   a PAYMENT-REQUIRED header or body that cannot be read as a challenge.
+ *   multiple_arc_offers was chosen over challenge_unparseable because the
+ *   accept that was read is still evaluated: the later checks keep their
+ *   measurements instead of reading "precondition failed", and the detail
+ *   names what could not be read.
+ * - `offer` stays the single Arc mainnet USDC "exact" accept with a plain
+ *   decimal amount that was scored. When an accept states two figures it is
+ *   priced at the larger, never the smaller.
+ */
 export const PREFLIGHT_BLOCKING_CODES = [
   "endpoint_unreachable",
   "no_402_response",
@@ -40,7 +67,7 @@ export type PreflightCheckStatus = "clear" | "tripped" | "not_reported";
 export type PreflightNotReportedReason =
   /** The resource has no catalogue row with a listed payee. */
   | "no_catalog_reference"
-  /** No saved check with a live payee, and no trusted prior observation. */
+  /** No saved Veyra check (arc_offer_checks) saw a live payee. */
   | "no_saved_check"
   /** The reference lookup errored or timed out. */
   | "reference_unavailable"
@@ -127,8 +154,8 @@ export type BuildPreflightInput = {
   budgetUsdc: number;
   /** Payee references. When omitted, the legacy fields below are mapped onto them. */
   references?: { catalog: PreflightRefState; lastCheck: PreflightRefState };
-  /** Every Arc mainnet USDC accept seen in the live 402 reads. */
-  arcOffers?: ReadonlyArray<{ payTo: string; amountAtomic: string }>;
+  /** Every Arc mainnet accept seen in the live 402 reads (see PREFLIGHT_BLOCKING_CODES). */
+  arcOffers?: ReadonlyArray<ArcOfferInput>;
   offer?: PreflightOffer | null;
   scope?: PreflightScope;
   evaluatedAt?: string;
@@ -137,7 +164,8 @@ export type BuildPreflightInput = {
   /** @deprecated Use references.lastCheck. */
   lastCheckPayTo?: string | null;
   lastCheckPriceUsdc?: number | null;
-  /** @deprecated Use references.lastCheck with a trusted observation. */
+  /** @deprecated Use references.lastCheck. Veyra's routes never set it: no
+   *  endpoint observation is a payee reference (see loadArcIndexReference). */
   lastObservationPayTo?: string | null;
   /** Used only for the price_changed note when no saved check has a price. */
   lastObservationPriceUsdc?: number | null;
@@ -163,18 +191,84 @@ function normalizeAtomic(amount: string): string {
   return /^\d{1,78}$/.test(raw) ? BigInt(raw).toString() : raw;
 }
 
-/** Distinct Arc offers by lowercased payee and amount. */
-export function distinctArcOffers(
-  offers: ReadonlyArray<{ payTo: string; amountAtomic: string }>,
-): Array<{ payTo: string; amountAtomic: string }> {
-  const seen = new Map<string, { payTo: string; amountAtomic: string }>();
+/**
+ * One Arc mainnet accept in a live 402. Callers that pass only payTo and
+ * amountAtomic describe an Arc USDC "exact" accept.
+ */
+export type ArcOfferInput = {
+  payTo: string;
+  amountAtomic: string;
+  /** Lowercased asset address. Defaults to Arc USDC. */
+  asset?: string;
+  /** Defaults to "exact". */
+  scheme?: string;
+  /**
+   * Set when the payee or amount could not be read: a clause naming what, such
+   * as "an Arc accept to 0x… that states no amount". Such an offer always trips
+   * multiple_arc_offers.
+   */
+  unreadable?: string;
+};
+
+export type DistinctArcOffer = {
+  payTo: string;
+  amountAtomic: string;
+  asset: string;
+  scheme: string;
+  unreadable?: string;
+};
+
+/** Distinct Arc offers by lowercased payee, lowercased asset, scheme and amount. */
+export function distinctArcOffers(offers: ReadonlyArray<ArcOfferInput>): DistinctArcOffer[] {
+  const seen = new Map<string, DistinctArcOffer>();
   for (const offer of offers) {
-    const payTo = String(offer.payTo ?? "").toLowerCase();
+    const payTo = String(offer.payTo ?? "").trim().toLowerCase();
+    const asset = String(offer.asset ?? ARC_MAINNET_USDC_ADDRESS).trim().toLowerCase();
+    const scheme = String(offer.scheme ?? "exact").trim().toLowerCase();
     const amountAtomic = normalizeAtomic(offer.amountAtomic);
-    const key = `${payTo}|${amountAtomic}`;
-    if (!seen.has(key)) seen.set(key, { payTo, amountAtomic });
+    const unreadable = typeof offer.unreadable === "string" && offer.unreadable ? offer.unreadable : undefined;
+    const key = JSON.stringify([payTo, asset, scheme, amountAtomic, unreadable ?? null]);
+    if (!seen.has(key)) seen.set(key, { payTo, amountAtomic, asset, scheme, ...(unreadable ? { unreadable } : {}) });
   }
   return [...seen.values()];
+}
+
+/** Seller-supplied text, made printable and short. Callers quote only text of a known shape. */
+function clipped(value: string, max: number): string {
+  const printable = value.replace(/[^\x20-\x7e]/g, "?");
+  return printable.length > max ? `${printable.slice(0, max)}…` : printable;
+}
+
+/** How many offers a detail names before it only counts the rest. */
+const NAMED_OFFERS_LIMIT = 12;
+
+/*
+ * Answers reach agents' context, so seller-written values are quoted only when
+ * they have the shape of what they claim to be: an amount written like a
+ * number, an asset written as an address, a scheme written as a short name.
+ */
+function describeArcOffer(offer: DistinctArcOffer): string {
+  if (offer.unreadable) return clipped(offer.unreadable, 200);
+  const amount = /^\d+$/.test(offer.amountAtomic)
+    ? `${clipped(offer.amountAtomic, 40)} atomic`
+    : /^[+-]?(0[xob])?[0-9a-f_.+-]{1,32}$/i.test(offer.amountAtomic)
+      ? `"${offer.amountAtomic}" (not plain decimal) atomic`
+      : "an amount written as text, not as a number, in";
+  const unit = offer.asset === ARC_MAINNET_USDC_ADDRESS
+    ? "USDC"
+    : /^0x[0-9a-f]{40}$/.test(offer.asset) ? `units of ${offer.asset}` : "units of an asset that is not an address";
+  const scheme = offer.scheme === "exact"
+    ? ""
+    : /^[a-z0-9_-]{1,24}$/.test(offer.scheme) ? ` under scheme "${offer.scheme}"` : " under an unnamed scheme";
+  const payee = /^0x[0-9a-f]{40}$/.test(offer.payTo) ? offer.payTo : "a payee that is not an address";
+  return `${payee} for ${amount} ${unit}${scheme}`;
+}
+
+/** Names the offers, up to a limit, so seller-written text cannot swell the answer. */
+function describeArcOffers(offers: ReadonlyArray<DistinctArcOffer>): string {
+  const named = offers.slice(0, NAMED_OFFERS_LIMIT).map(describeArcOffer);
+  const rest = offers.length - named.length;
+  return rest > 0 ? `${named.join("; ")}; and ${rest} more` : named.join("; ");
 }
 
 function legacyReferences(input: BuildPreflightInput): { catalog: PreflightRefState; lastCheck: PreflightRefState } {
@@ -346,13 +440,21 @@ export function buildVerdictPreflight(input: BuildPreflightInput): VerdictPrefli
       payTo: livePayTo!,
       amountAtomic: input.offer?.amountAtomic ?? String(Math.round((input.priceUsdc ?? 0) * 1e6)),
     }]);
-    if (offers.length > 1) {
-      const payees = [...new Set(offers.map((offer) => offer.payTo))];
-      const listed = offers.map((offer) => `${offer.payTo} for ${offer.amountAtomic} atomic USDC`).join("; ");
+    /* An offer that cannot be read blocks even alone: a client could still sign it. */
+    const unreadable = offers.filter((offer) => offer.unreadable !== undefined).length;
+    if (offers.length > 1 || unreadable > 0) {
+      const payees = [...new Set(offers.map((offer) => offer.payTo).filter((payTo) => /^0x[0-9a-f]{40}$/.test(payTo)))]
+        .slice(0, NAMED_OFFERS_LIMIT);
+      const listed = describeArcOffers(offers);
+      const detail = unreadable === 0
+        ? `The live 402 offers ${offers.length} different Arc mainnet payment options (${listed}). A client could sign any of them, so no single offer can be checked.`
+        : offers.length === 1
+          ? `The live 402 holds an Arc mainnet offer ${BRAND.name} cannot read: ${listed}. A client could still sign it, so no single offer can be checked.`
+          : `The live 402 holds ${offers.length} Arc mainnet payment options, and ${BRAND.name} cannot read ${unreadable === 1 ? "one of them" : `${unreadable} of them`} (${listed}). A client could sign any of them, so no single offer can be checked.`;
       sheet.trip({
         code: "multiple_arc_offers",
-        detail: `The live 402 offers ${offers.length} different Arc mainnet USDC payment options (${listed}). A client could sign any of them, so no single offer can be checked.`,
-        meta: { offers: offers.length, payees: payees.join(",") },
+        detail,
+        meta: { offers: offers.length, payees: payees.join(","), ...(unreadable > 0 ? { unreadable } : {}) },
       }, { measured: offers.length });
     } else {
       sheet.clear("multiple_arc_offers", { measured: offers.length });
@@ -530,6 +632,12 @@ export function buildRefusalPreflight(input: {
   httpStatus?: number | null;
   /** Networks the challenge did offer, for an arc_mainnet_usdc_missing refusal. */
   networks?: ReadonlyArray<string>;
+  /**
+   * Arc mainnet accepts the 402 did hold, none of them a USDC "exact" offer
+   * with a readable payee and a plain decimal amount, for an
+   * arc_mainnet_usdc_missing refusal: the detail names them.
+   */
+  unscoredArcOffers?: ReadonlyArray<ArcOfferInput>;
 }): VerdictPreflight {
   const sheet = new CheckSheet();
   const failedAt = REFUSAL_STAGES.findIndex((entry) => entry.stage === input.stage);
@@ -546,10 +654,17 @@ export function buildRefusalPreflight(input: {
       /* Seller-supplied text: only CAIP-2 shaped ids, and only a few of them. */
       const offered = [...new Set((input.networks ?? []).map((network) => String(network).toLowerCase())
         .filter((network) => /^[a-z0-9-]{3,8}:[a-z0-9-]{1,32}$/.test(network)))].slice(0, 12);
+      const unscored = distinctArcOffers(input.unscoredArcOffers ?? []);
       sheet.trip({
         code,
-        detail,
-        meta: { network: null, ...(offered.length > 0 ? { offeredNetworks: offered.join(",") } : {}) },
+        detail: unscored.length > 0 && input.detail === undefined
+          ? `${detail} The live 402 does hold ${unscored.length === 1 ? "an Arc mainnet accept" : `${unscored.length} Arc mainnet accepts`}, but not one USDC "exact" offer with a readable payee and a plain decimal amount: ${describeArcOffers(unscored)}.`
+          : detail,
+        meta: {
+          network: null,
+          ...(offered.length > 0 ? { offeredNetworks: offered.join(",") } : {}),
+          ...(unscored.length > 0 ? { arcAccepts: unscored.length } : {}),
+        },
       }, { reference: { source: "arc_mainnet", value: ARC_MAINNET_USDC_ADDRESS } });
     } else if (code === "no_402_response") {
       sheet.trip({ code, detail }, { measured: input.httpStatus ?? null });

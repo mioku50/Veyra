@@ -77,8 +77,23 @@ export const TRUST_API_PRICING = {
         ...VERDICT_RESPONSE,
         properties: {
           ...VERDICT_RESPONSE.properties,
+          /* Kept for older clients. The answer is preflight.result. */
+          decision: {
+            type: "string",
+            description: "Legacy, not authoritative: act on preflight.result. ALLOW, ALLOW_WITH_LIMITS, REQUIRE_EVALUATOR, REVIEW_REQUIRED or DENY.",
+          },
+          granted: { type: "boolean", description: "Legacy, not authoritative: act on preflight.result, which it can disagree with." },
+          alerts: {
+            type: "array",
+            items: { type: "object" },
+            description: "Legacy, not authoritative: act on preflight.result. The payee alert compares with Veyra's last saved check.",
+          },
           method: { type: "string", enum: ["GET", "POST"] },
           network: { type: "string", enum: ["eip155:5042"] },
+          probedUrl: {
+            type: "string",
+            description: "The URL that was requested: the resource as given, with its trailing slash and query. `resource` is the normalized identity and can drop both.",
+          },
           preflight: VERDICT_PREFLIGHT_SCHEMA,
         },
         required: [...VERDICT_RESPONSE.required, "method", "network"],

@@ -16,6 +16,7 @@ import { readJsonBody, trustApiError, TRUST_API_HEADERS } from "./http.ts";
 import { loadEndpointObservations, summariseEndpointHistory, type EndpointHistory } from "./observations.ts";
 import { normalizeResourceUrl, parseProbeMethod, resourceKeyFor, TrustApiError } from "./resource.ts";
 import type { TrustApiRail } from "./seller.ts";
+import { loadSavedCheckPayees } from "./verdict.ts";
 
 /**
  * What `history` and `select` answer, on either rail.
@@ -162,14 +163,78 @@ export async function answerSelect(request: NextRequest, payer: string | null, r
       issueClearance: !onArc && requesterWallet !== zeroAddress && attesterConfigured(),
     });
 
-    return NextResponse.json(selectAnswer(selection, { onArc, unsigned: requesterWallet === zeroAddress }), { headers: TRUST_API_HEADERS });
+    const excludedPayees = onArc ? await payeesMovedSinceSavedCheck(selection) : undefined;
+    return NextResponse.json(
+      selectAnswer(selection, { onArc, unsigned: requesterWallet === zeroAddress }, excludedPayees),
+      { headers: TRUST_API_HEADERS },
+    );
   } catch (error) {
     return trustApiError(error);
   }
 }
 
-/** What `select` answers, kept apart from the route so a test can hold it to the published schema. */
-export function selectAnswer(selection: MarketplaceSelection, context: { onArc: boolean; unsigned: boolean }) {
+type SavedPayeeLoader = (resourceKeys: readonly string[]) => Promise<Map<string, string> | null>;
+
+/**
+ * The keys a candidate's saved checks can be stored under: the normalized
+ * resource the verdict keys it by, and the URL as the Arc index keys it
+ * (with its trailing slash kept).
+ */
+export function savedCheckKeysFor(resource: string, method: string): string[] {
+  if (method !== "GET" && method !== "POST") return [];
+  const keys = new Set<string>();
+  try {
+    keys.add(resourceKeyFor(method, normalizeResourceUrl(resource)));
+  } catch {
+    /* Not a resource the verdict keys; the index form below may still be. */
+  }
+  try {
+    const url = new URL(resource);
+    url.hash = "";
+    keys.add(resourceKeyFor(method, url.href));
+  } catch {
+    /* Not a URL: no saved check can exist for it. */
+  }
+  return [...keys];
+}
+
+/**
+ * The Arc payees to keep out of the recipient allowlist: those whose
+ * endpoint Veyra's last saved check saw paying someone else, which the verdict
+ * blocks as payto_differs_from_last_check. The catalogue and the live 402 can
+ * both have moved to a new wallet; the saved check is what still names the
+ * old one. When the saved checks cannot be read every candidate payee is left
+ * out: an allowlist is a standing permission, so it fails closed. A candidate
+ * with no saved check stays in, as the verdict reports no_saved_check.
+ */
+export async function payeesMovedSinceSavedCheck(
+  selection: MarketplaceSelection,
+  load: SavedPayeeLoader = loadSavedCheckPayees,
+): Promise<Set<string>> {
+  const candidates = selection.candidates
+    .filter((candidate) => candidate.marketplace.network.toLowerCase() === ARC_MAINNET_NETWORK)
+    .map((candidate) => ({
+      payee: candidate.marketplace.payTo.toLowerCase(),
+      keys: savedCheckKeysFor(candidate.marketplace.resource, candidate.marketplace.method),
+    }));
+  const excluded = new Set<string>();
+  if (candidates.length === 0) return excluded;
+  const saved = await load(candidates.flatMap((candidate) => candidate.keys)).catch(() => null);
+  for (const { payee, keys } of candidates) {
+    if (saved === null || keys.some((key) => saved.has(key) && saved.get(key) !== payee)) excluded.add(payee);
+  }
+  return excluded;
+}
+
+/**
+ * What `select` answers, kept apart from the route so a test can hold it to the published schema.
+ * `excludedPayees` (lowercase) are left out of the allowlist; see payeesMovedSinceSavedCheck.
+ */
+export function selectAnswer(
+  selection: MarketplaceSelection,
+  context: { onArc: boolean; unsigned: boolean },
+  excludedPayees?: ReadonlySet<string>,
+) {
   const circlePolicyCommand = context.onArc
     ? buildCircleRecipientAllowlistCommand(
         selection.candidates
@@ -179,7 +244,8 @@ export function selectAnswer(selection: MarketplaceSelection, context: { onArc: 
             && candidate.probe.criticalFailure === null
             && !candidate.probe.catalogDrift.includes("payto_changed")
             && candidate.marketplace.network.toLowerCase() === ARC_MAINNET_NETWORK
-            && candidate.marketplace.priceUsdc <= selection.requestedBudgetUsdc,
+            && candidate.marketplace.priceUsdc <= selection.requestedBudgetUsdc
+            && !excludedPayees?.has(candidate.marketplace.payTo.toLowerCase()),
           )
           .map((candidate) => candidate.marketplace.payTo),
       )

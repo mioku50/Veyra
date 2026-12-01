@@ -31,6 +31,7 @@ export function trustApiError(error: unknown) {
        Input errors and Veyra being unavailable carry none. */
     if (error.preflight) {
       body.resource = error.resource ?? null;
+      if (error.probedUrl) body.probedUrl = error.probedUrl;
       body.method = error.method ?? null;
       body.preflight = error.preflight;
     }

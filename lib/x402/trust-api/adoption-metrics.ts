@@ -3,17 +3,27 @@ import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import { after } from "next/server.js";
 import { getByoaClient } from "../../byoa/service.ts";
+import { VEYRA_ORIGIN } from "../../erc8004/veyra-registration.ts";
 
 export type AdoptionEvent = "rest_verdict" | "mcp_verdict" | "web_verdict" | "paid_history";
 
 export const WEB_VERDICT_SOURCE_HEADER = "x-veyra-source";
 export const WEB_VERDICT_SOURCE_VALUE = "web";
 
-/** Classify first-party web verdict checks without changing the request body schema. */
-export function verdictAdoptionChannel(headers: Headers): "web_verdict" | "rest_verdict" {
-  return headers.get(WEB_VERDICT_SOURCE_HEADER)?.trim().toLowerCase() === WEB_VERDICT_SOURCE_VALUE
-    ? "web_verdict"
-    : "rest_verdict";
+/**
+ * Classify first-party web verdict checks without changing the request body schema.
+ *
+ * A call counts as web only when it carries the web source header and the
+ * browser vouches that the site made it: Sec-Fetch-Site is same-origin, or
+ * Origin is the site's own origin. The source header alone is a plain request
+ * header any script can copy, so on its own it is a REST call, as is every
+ * call without it.
+ */
+export function verdictAdoptionChannel(headers: Headers, siteOrigin: string = VEYRA_ORIGIN): "web_verdict" | "rest_verdict" {
+  if (headers.get(WEB_VERDICT_SOURCE_HEADER)?.trim().toLowerCase() !== WEB_VERDICT_SOURCE_VALUE) return "rest_verdict";
+  const fetchSite = headers.get("sec-fetch-site")?.trim().toLowerCase();
+  const origin = headers.get("origin")?.trim().toLowerCase();
+  return fetchSite === "same-origin" || origin === siteOrigin.toLowerCase() ? "web_verdict" : "rest_verdict";
 }
 
 export function makeAdoptionEvent(

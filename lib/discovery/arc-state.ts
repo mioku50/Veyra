@@ -153,10 +153,22 @@ export type ArcStateReport = {
       checksInWindowDelta: number;
       arcChallengeRateDelta: number | null;
       driftAnyRateDelta: number | null;
+      /* The four counts below cover the checks from coverageFrom on. Each
+         endpoint's first check after the prior snapshot is compared with
+         its last check before it, when that check is still kept. */
       payeeChangeEventsSincePrior: number;
       priceChangeEventsSincePrior: number;
       paytoDriftChecksSincePrior: number;
       priceDriftChecksSincePrior: number;
+      /** Where the checks behind the four counts start: one recheck interval (72 h) before priorSnapshotAt, or the oldest check still kept if that is later. */
+      coverageFrom: string;
+      /**
+       * True when the kept checks reach back to one recheck interval before
+       * the prior snapshot, so the counts cover the whole period since it.
+       * False when checks from that period were deleted (they are kept 30
+       * days): the counts are then a lower bound, from coverageFrom only.
+       */
+      complete: boolean;
     } | null;
   };
   concentration: {
@@ -237,12 +249,89 @@ export function buildArcStateMethodology(): ArcStateReport["methodology"] {
       "Unpaid checks run on a leased queue capped at 72 endpoints per batch and 24 endpoints per host per batch, on a 72-hour recheck interval.",
       "Catalog drift measures divergence between catalogued payment terms and live HTTP 402 responses; it can reflect stale catalog metadata as well as endpoint changes.",
       "Per-check latency on arc_offer_checks was introduced in November 2026; when that window column has zero samples, median latency falls back transparently to Arc Mainnet probes in x402_endpoint_observations.",
+      "Median latency counts only checks that received an HTTP response. A timeout or refused connection records the time to failure, not a response time, and is left out.",
       "A host is not an operator: one operator can run many hosts and rotate payees across them, so payee drift is broken down by payee pair as well as counted per check.",
       "Only aggregates are stored. Checks older than 30 days are deleted and listings are overwritten when they change, so these figures cannot be recomputed from the tables later.",
+      "Changes since the prior snapshot compare each endpoint's first check after it with its last check before it. When checks from one recheck interval before the prior snapshot have been deleted, those counts start at the oldest kept check (coverageFrom) and are marked incomplete.",
     ],
     sqlQueryPath: ARC_STATE_SQL_PATH,
     sqlQueryUrl: ARC_STATE_SQL_GITHUB_URL,
   };
+}
+
+/**
+ * A check's latency is a response time only when the endpoint answered. A
+ * timeout or a refused connection records the time to failure instead, which
+ * would read as a slow response.
+ */
+function hasResponseLatency(check: ArcStateCheckRow): check is ArcStateCheckRow & { latency_ms: number } {
+  return check.http_status !== null
+    && typeof check.latency_ms === "number" && Number.isFinite(check.latency_ms) && check.latency_ms >= 0;
+}
+
+/** How long a checked endpoint waits before it is due again (see methodology). */
+export const ARC_STATE_RECHECK_INTERVAL_HOURS = 72;
+
+type ChangeTransitions = {
+  endpointsWithMultipleChecks: number;
+  payeeTransitionsMs: number[];
+  priceTransitionsMs: number[];
+  endpointsWithPayeeChange: number;
+  endpointsWithPriceChange: number;
+};
+
+/**
+ * Payee and price changes per endpoint, each check compared with the
+ * endpoint's previous check that saw a payee (or a price). A check with
+ * nothing to compare with is not a change.
+ */
+function changeTransitions(checks: ReadonlyArray<ArcStateCheckRow>): ChangeTransitions {
+  const checksByKey = new Map<string, ArcStateCheckRow[]>();
+  for (const check of checks) {
+    const group = checksByKey.get(check.resource_key) ?? [];
+    group.push(check);
+    checksByKey.set(check.resource_key, group);
+  }
+  const result: ChangeTransitions = {
+    endpointsWithMultipleChecks: 0,
+    payeeTransitionsMs: [],
+    priceTransitionsMs: [],
+    endpointsWithPayeeChange: 0,
+    endpointsWithPriceChange: 0,
+  };
+  for (const group of checksByKey.values()) {
+    if (group.length >= 2) result.endpointsWithMultipleChecks += 1;
+    const chronological = [...group].sort(
+      (left, right) => Date.parse(left.checked_at) - Date.parse(right.checked_at),
+    );
+    let previousPayee: string | null = null;
+    let previousAmount: string | null = null;
+    let payeeChangedForEndpoint = false;
+    let priceChangedForEndpoint = false;
+
+    for (const check of chronological) {
+      const checkedMs = Date.parse(check.checked_at);
+      if (check.live_payee) {
+        const normalizedPayee = check.live_payee.toLowerCase();
+        if (previousPayee !== null && normalizedPayee !== previousPayee) {
+          result.payeeTransitionsMs.push(checkedMs);
+          payeeChangedForEndpoint = true;
+        }
+        previousPayee = normalizedPayee;
+      }
+      if (check.live_amount && check.live_amount !== "0") {
+        if (previousAmount !== null && check.live_amount !== previousAmount) {
+          result.priceTransitionsMs.push(checkedMs);
+          priceChangedForEndpoint = true;
+        }
+        previousAmount = check.live_amount;
+      }
+    }
+
+    if (payeeChangedForEndpoint) result.endpointsWithPayeeChange += 1;
+    if (priceChangedForEndpoint) result.endpointsWithPriceChange += 1;
+  }
+  return result;
 }
 
 export function computeArcStateReport(input: {
@@ -253,6 +342,18 @@ export function computeArcStateReport(input: {
   priorSnapshot?: ArcStatePriorSnapshot | null;
   /** Hostname per resource_key, for the payee-pair host counts. Omitted: hosts are not reported. */
   hostnameByKey?: ReadonlyMap<string, string> | null;
+  /**
+   * Checks older than the window, still kept, from one recheck interval
+   * before the prior snapshot. Used only as each endpoint's baseline for the
+   * changes since the prior snapshot, never for the window's own figures.
+   */
+  baselineChecks?: ReadonlyArray<ArcStateCheckRow>;
+  /**
+   * The oldest check still kept. Omitted: checks are taken to be kept from
+   * the window start, as the 30-day pruning keeps them. Null: unknown, so the
+   * changes since the prior snapshot are not called complete.
+   */
+  checksRetainedFrom?: string | null;
 }): ArcStateReport {
   const snapshotIso = input.snapshotAt.toISOString();
   const snapshotMonth = snapshotIso.slice(0, 7) + "-01";
@@ -306,7 +407,7 @@ export function computeArcStateReport(input: {
   const top5Listings = top5Hosts.reduce((sum, host) => sum + host.listings, 0);
 
   const checkCount = input.checks.length;
-  const checksByKey = new Map<string, ArcStateCheckRow[]>();
+  const checkedKeys = new Set<string>();
   const checkLatencies: number[] = [];
 
   let reachableCount = 0;
@@ -320,9 +421,7 @@ export function computeArcStateReport(input: {
   const pairs = new Map<string, { payees: [string, string]; events: number; keys: Set<string> }>();
 
   for (const check of input.checks) {
-    const group = checksByKey.get(check.resource_key) ?? [];
-    group.push(check);
-    checksByKey.set(check.resource_key, group);
+    checkedKeys.add(check.resource_key);
 
     if (check.http_status !== null) reachableCount += 1;
     if (check.http_status === 402) http402Count += 1;
@@ -347,49 +446,10 @@ export function computeArcStateReport(input: {
     if (drift.includes("price_changed")) priceChangedCount += 1;
     if (drift.includes("rail_changed")) railChangedCount += 1;
 
-    if (typeof check.latency_ms === "number" && Number.isFinite(check.latency_ms) && check.latency_ms >= 0) {
-      checkLatencies.push(check.latency_ms);
-    }
+    if (hasResponseLatency(check)) checkLatencies.push(check.latency_ms);
   }
 
-  let endpointsWithMultipleChecks = 0;
-  const payeeTransitionsMs: number[] = [];
-  const priceTransitionsMs: number[] = [];
-  let endpointsWithPayeeChange = 0;
-  let endpointsWithPriceChange = 0;
-
-  for (const group of checksByKey.values()) {
-    if (group.length >= 2) endpointsWithMultipleChecks += 1;
-    const chronological = [...group].sort(
-      (left, right) => Date.parse(left.checked_at) - Date.parse(right.checked_at),
-    );
-    let previousPayee: string | null = null;
-    let previousAmount: string | null = null;
-    let payeeChangedForEndpoint = false;
-    let priceChangedForEndpoint = false;
-
-    for (const check of chronological) {
-      const checkedMs = Date.parse(check.checked_at);
-      if (check.live_payee) {
-        const normalizedPayee = check.live_payee.toLowerCase();
-        if (previousPayee !== null && normalizedPayee !== previousPayee) {
-          payeeTransitionsMs.push(checkedMs);
-          payeeChangedForEndpoint = true;
-        }
-        previousPayee = normalizedPayee;
-      }
-      if (check.live_amount && check.live_amount !== "0") {
-        if (previousAmount !== null && check.live_amount !== previousAmount) {
-          priceTransitionsMs.push(checkedMs);
-          priceChangedForEndpoint = true;
-        }
-        previousAmount = check.live_amount;
-      }
-    }
-
-    if (payeeChangedForEndpoint) endpointsWithPayeeChange += 1;
-    if (priceChangedForEndpoint) endpointsWithPriceChange += 1;
-  }
+  const withinWindow = changeTransitions(input.checks);
 
   const reachableRate = roundRate(reachableCount, checkCount);
   const http402Rate = roundRate(http402Count, checkCount);
@@ -428,9 +488,30 @@ export function computeArcStateReport(input: {
     const prior = input.priorSnapshot;
     const priorAtIso = new Date(prior.snapshot_at).toISOString();
     const priorAtMs = Date.parse(priorAtIso);
+    /* Each endpoint's first check after the prior snapshot needs its last
+       check before it, which the scheduler made at most one recheck interval
+       earlier. Checks older than the window are kept only as that baseline. */
+    const baselineFromMs = priorAtMs - ARC_STATE_RECHECK_INTERVAL_HOURS * 3_600_000;
+    const windowStartMs = input.snapshotAt.getTime() - ARC_STATE_CHECKS_WINDOW_DAYS * ONE_DAY_MS;
+    const retainedFromMs = input.checksRetainedFrom === undefined
+      ? windowStartMs
+      : input.checksRetainedFrom === null ? null : Date.parse(input.checksRetainedFrom);
+    const complete = retainedFromMs !== null && Number.isFinite(retainedFromMs) && retainedFromMs <= baselineFromMs;
+    const coverageFromMs = Math.max(
+      retainedFromMs !== null && Number.isFinite(retainedFromMs) ? retainedFromMs : windowStartMs,
+      baselineFromMs,
+    );
+    const covered = [
+      ...(input.baselineChecks ?? []).filter((check) => {
+        const checkedMs = Date.parse(check.checked_at);
+        return checkedMs >= coverageFromMs && checkedMs < windowStartMs;
+      }),
+      ...input.checks,
+    ];
+    const sincePrior = changeTransitions(covered);
     let paytoDriftChecksSincePrior = 0;
     let priceDriftChecksSincePrior = 0;
-    for (const check of input.checks) {
+    for (const check of covered) {
       if (Date.parse(check.checked_at) > priorAtMs) {
         if (check.drift.includes("payto_changed")) paytoDriftChecksSincePrior += 1;
         if (check.drift.includes("price_changed")) priceDriftChecksSincePrior += 1;
@@ -444,10 +525,12 @@ export function computeArcStateReport(input: {
       checksInWindowDelta: checkCount - (prior.payload.overview?.checksInWindow ?? 0),
       arcChallengeRateDelta: round4Delta(arcChallengeRate, prior.payload.liveness?.arcChallengeRate ?? null),
       driftAnyRateDelta: round4Delta(anyRate, prior.payload.drift?.anyRate ?? null),
-      payeeChangeEventsSincePrior: payeeTransitionsMs.filter((ts) => ts > priorAtMs).length,
-      priceChangeEventsSincePrior: priceTransitionsMs.filter((ts) => ts > priorAtMs).length,
+      payeeChangeEventsSincePrior: sincePrior.payeeTransitionsMs.filter((ts) => ts > priorAtMs).length,
+      priceChangeEventsSincePrior: sincePrior.priceTransitionsMs.filter((ts) => ts > priorAtMs).length,
       paytoDriftChecksSincePrior,
       priceDriftChecksSincePrior,
+      coverageFrom: new Date(coverageFromMs).toISOString(),
+      complete,
     };
   }
 
@@ -486,7 +569,7 @@ export function computeArcStateReport(input: {
       listings: listingCount,
       distinctHosts: hostCounts.size,
       checksInWindow: checkCount,
-      distinctCheckedEndpoints: checksByKey.size,
+      distinctCheckedEndpoints: checkedKeys.size,
     },
     liveness: {
       reachableCount,
@@ -510,11 +593,11 @@ export function computeArcStateReport(input: {
     },
     changes: {
       withinWindow: {
-        endpointsWithMultipleChecks,
-        payeeChangeEvents: payeeTransitionsMs.length,
-        endpointsWithPayeeChange,
-        priceChangeEvents: priceTransitionsMs.length,
-        endpointsWithPriceChange,
+        endpointsWithMultipleChecks: withinWindow.endpointsWithMultipleChecks,
+        payeeChangeEvents: withinWindow.payeeTransitionsMs.length,
+        endpointsWithPayeeChange: withinWindow.endpointsWithPayeeChange,
+        priceChangeEvents: withinWindow.priceTransitionsMs.length,
+        endpointsWithPriceChange: withinWindow.endpointsWithPriceChange,
       },
       sincePriorSnapshot,
     },
@@ -637,6 +720,49 @@ async function readHostnamesForPayeeDrift(
   }
 }
 
+/**
+ * What the changes since the prior snapshot are compared against: the oldest
+ * check still kept, and the kept checks before the window from one recheck
+ * interval before the prior snapshot. A failed read leaves the retention
+ * unknown, so the counts are not called complete.
+ */
+async function readSincePriorBaseline(
+  db: ReturnType<typeof getByoaClient>,
+  prior: ArcStatePriorSnapshot,
+  checksCutoff: string,
+): Promise<{ baselineChecks: ArcStateCheckRow[]; checksRetainedFrom: string | null }> {
+  const priorAtMs = Date.parse(new Date(prior.snapshot_at).toISOString());
+  if (!Number.isFinite(priorAtMs)) return { baselineChecks: [], checksRetainedFrom: null };
+  const baselineFrom = new Date(priorAtMs - ARC_STATE_RECHECK_INTERVAL_HOURS * 3_600_000).toISOString();
+  try {
+    const oldest = await db.from(CHECKS)
+      .select("checked_at")
+      .order("checked_at", { ascending: true })
+      .limit(1)
+      .abortSignal(AbortSignal.timeout(3_000));
+    const oldestRow = !oldest.error && Array.isArray(oldest.data)
+      ? oldest.data[0] as { checked_at?: unknown } | undefined
+      : undefined;
+    const checksRetainedFrom = typeof oldestRow?.checked_at === "string" ? oldestRow.checked_at : null;
+    if (Date.parse(baselineFrom) >= Date.parse(checksCutoff)) return { baselineChecks: [], checksRetainedFrom };
+    const before = await readWindowRows<ArcStateCheckRow>((start, end) =>
+      db.from(CHECKS)
+        .select("resource_key, checked_at, http_status, arc_challenge, live_amount, live_payee, listed_payee, drift")
+        .gte("checked_at", baselineFrom)
+        .lt("checked_at", checksCutoff)
+        .order("checked_at", { ascending: true })
+        .order("resource_key", { ascending: true })
+        .range(start, end)
+        .abortSignal(AbortSignal.timeout(5_000)),
+    );
+    return before.error
+      ? { baselineChecks: [], checksRetainedFrom: null }
+      : { baselineChecks: before.rows, checksRetainedFrom };
+  } catch {
+    return { baselineChecks: [], checksRetainedFrom: null };
+  }
+}
+
 export async function readLiveArcStateReport(now = new Date()): Promise<ArcStateReport | null> {
   try {
     const db = getByoaClient();
@@ -680,9 +806,7 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
     }
     if (checksResult.error) return null;
 
-    const hasCheckLatencies = checksResult.rows.some(
-      (check) => typeof check.latency_ms === "number" && Number.isFinite(check.latency_ms) && check.latency_ms >= 0,
-    );
+    const hasCheckLatencies = checksResult.rows.some(hasResponseLatency);
 
     let fallbackLatenciesMs: number[] = [];
     if (!hasCheckLatencies) {
@@ -691,6 +815,7 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
           .select("latency_ms")
           .eq("network", ARC_MAINNET_NETWORK)
           .not("latency_ms", "is", null)
+          .not("http_status", "is", null)
           .gte("probed_at", checksCutoff)
           .lte("probed_at", snapshotIso)
           .order("probed_at", { ascending: false })
@@ -715,6 +840,10 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
       priorSnapshot = priorResult.data[0] as ArcStatePriorSnapshot;
     }
 
+    const baseline = priorSnapshot
+      ? await readSincePriorBaseline(db, priorSnapshot, checksCutoff)
+      : { baselineChecks: [], checksRetainedFrom: null };
+
     const hostnameByKey = await readHostnamesForPayeeDrift(db, checksResult.rows);
 
     return computeArcStateReport({
@@ -724,15 +853,36 @@ export async function readLiveArcStateReport(now = new Date()): Promise<ArcState
       fallbackLatenciesMs,
       priorSnapshot,
       hostnameByKey,
+      baselineChecks: baseline.baselineChecks,
+      checksRetainedFrom: baseline.checksRetainedFrom,
     });
   } catch {
     return null;
   }
 }
 
-export async function saveMonthlyArcStateSnapshot(report: ArcStateReport) {
+export type SavedArcStateSnapshot = {
+  /** False when the month already had a snapshot: nothing was written. */
+  inserted: boolean;
+  snapshotMonth: string;
+  snapshotAt: string;
+  listings: number;
+  distinctHosts: number;
+  checksInWindow: number;
+};
+
+/**
+ * Stores the month's snapshot once and never overwrites it.
+ *
+ * The tables a snapshot is computed from do not keep their past: listings are
+ * replaced when they change and checks older than 30 days are deleted. A
+ * second write for the same month could not reproduce the first, only replace
+ * it with different figures, so a month that already has a row keeps it.
+ * Returns whether a row was inserted.
+ */
+export async function saveMonthlyArcStateSnapshot(report: ArcStateReport): Promise<SavedArcStateSnapshot> {
   const db = getByoaClient();
-  const { error } = await db.from(SNAPSHOTS).upsert({
+  const { data, error } = await db.from(SNAPSHOTS).upsert({
     snapshot_month: report.snapshotMonth,
     snapshot_at: report.snapshotAt,
     window_days: report.windows.checksDays,
@@ -740,17 +890,44 @@ export async function saveMonthlyArcStateSnapshot(report: ArcStateReport) {
     distinct_hosts: report.overview.distinctHosts,
     checks_in_window: report.overview.checksInWindow,
     payload: { ...report, kind: "snapshot" },
-  }, { onConflict: "snapshot_month" }).abortSignal(AbortSignal.timeout(5_000));
+  }, { onConflict: "snapshot_month", ignoreDuplicates: true })
+    .select("snapshot_month")
+    .abortSignal(AbortSignal.timeout(5_000));
   if (error) {
     throw new Error(`arc_state_snapshot_write_failed:${error.code ?? error.message}`);
   }
   return {
+    inserted: Array.isArray(data) && data.length > 0,
     snapshotMonth: report.snapshotMonth,
     snapshotAt: report.snapshotAt,
     listings: report.overview.listings,
     distinctHosts: report.overview.distinctHosts,
     checksInWindow: report.overview.checksInWindow,
   };
+}
+
+export type ArcStateSnapshotArgs = { dryRun: boolean; at: Date | null };
+
+/**
+ * Reads scripts/snapshot-arc-state.mts arguments, and refuses --at with a
+ * write. A past moment is recomputed from tables that changed since, so it
+ * can only be printed (--dry-run), never stored as that month's snapshot.
+ */
+export function parseArcStateSnapshotArgs(argv: readonly string[]): ArcStateSnapshotArgs {
+  const dryRun = argv.includes("--dry-run");
+  if (argv.includes("--at")) {
+    throw new Error("Pass the time as --at=<ISO timestamp>.");
+  }
+  const atArg = argv.find((arg) => arg.startsWith("--at="))?.slice("--at=".length);
+  if (atArg === undefined) return { dryRun, at: null };
+  const at = new Date(atArg);
+  if (Number.isNaN(at.getTime())) {
+    throw new Error(`Invalid --at timestamp: ${atArg}`);
+  }
+  if (!dryRun) {
+    throw new Error("--at is allowed only with --dry-run: a past moment recomputed from today's tables is not that month's snapshot, so it is never written.");
+  }
+  return { dryRun, at };
 }
 
 /** A stored month, as YYYY-MM. */
@@ -799,6 +976,8 @@ export type ArcStateIndex7d = {
   arcChallengeRate: number | null;
   checkedEndpoints: number;
   checkedHosts: number;
+  /** True when a window read stopped at the row cap: the counts are then lower bounds. */
+  truncated: boolean;
 };
 
 /** What /state and /state.json both serve: one object, from one cache entry. */
@@ -816,6 +995,7 @@ export function index7dFromSummary(summary: ArcOfferIndexSummary | null): ArcSta
     arcChallengeRate: summary.arcChallengeRate7d,
     checkedEndpoints: summary.checkedEndpoints7d,
     checkedHosts: summary.checkedHosts7d,
+    truncated: summary.truncated === true,
   };
 }
 

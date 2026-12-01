@@ -1,6 +1,13 @@
 /** Copyright 2026 Veyra. SPDX-License-Identifier: Apache-2.0 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { x402Client, x402HTTPClient } from "@x402/core/client";
+import { decodePaymentRequiredHeader, decodePaymentSignatureHeader } from "@x402/core/http";
+import { authorizationTypes, toClientEvmSigner } from "@x402/evm";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { ExactEvmSchemeV1 } from "@x402/evm/v1";
+import { getAddress, recoverTypedDataAddress, type Hex } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
   ARC_MAINNET_NETWORK,
   ARC_MAINNET_USDC,
@@ -439,4 +446,280 @@ test("the caller's abort propagates and is never turned into allow", async () =>
     },
   );
   assert.equal(verdictSignal?.aborted, true);
+});
+
+/* ---- every amount an accept states ---- */
+
+test("G-1: a v1 body accept whose maxAmountRequired differs from the evaluated amount is not released", async () => {
+  const split = { ...arcAccept(), maxAmountRequired: "4000000" };
+  const { fetchImpl } = stub(
+    () => Response.json({ x402Version: 1, error: "X-PAYMENT header is required", accepts: [split] }, { status: 402 }),
+    () => Response.json(passVerdict()),
+  );
+  // A v1 client signs maxAmountRequired: 4 USDC on a 1 USDC budget.
+  await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl }), (error) => {
+    assert.equal(error.unavailable, false);
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+    assert.match(error.blocking[0]?.detail ?? "", /maxAmountRequired/);
+  });
+});
+
+test("G-6: x402Version 1 inside the PAYMENT-REQUIRED header with an amount/maxAmountRequired split is not released", async () => {
+  const header = encode({ x402Version: 1, accepts: [{ ...arcAccept(), maxAmountRequired: "4000000" }] });
+  const { fetchImpl } = stub(
+    () => new Response("{}", { status: 402, headers: { "PAYMENT-REQUIRED": header } }),
+    () => Response.json(passVerdict()),
+  );
+  await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl }), (error) => {
+    assert.equal(error.blocking[0]?.code, "challenge_mismatch");
+  });
+});
+
+test("an accept that states the same figure twice is released, and a zero quote checks both figures against the budget", async () => {
+  const agreeing = { ...arcAccept(), maxAmountRequired: "0100000" };
+  const same = stub(() => v2Response([agreeing]), () => Response.json(passVerdict()));
+  const res = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl: same.fetchImpl });
+  assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [agreeing]);
+
+  const zero = { amountAtomic: "0" };
+  const within = stub(() => v2Response([{ ...arcAccept({ amount: "50000" }), maxAmountRequired: "90000" }]), () => Response.json(passVerdict(zero)));
+  await guardedFetch(resource, { method: "POST" }, { budgetUsdc: 0.1, verdictUrl, fetchImpl: within.fetchImpl });
+  const over = stub(() => v2Response([{ ...arcAccept({ amount: "50000" }), maxAmountRequired: "4000000" }]), () => Response.json(passVerdict(zero)));
+  await rejectsBlocked(
+    guardedFetch(resource, { method: "POST" }, { budgetUsdc: 0.1, verdictUrl, fetchImpl: over.fetchImpl }),
+    (error) => assert.equal(error.blocking[0]?.code, "challenge_mismatch"),
+  );
+  const unreadable = stub(() => v2Response([{ ...arcAccept(), maxAmountRequired: { value: "100000" } }]), () => Response.json(passVerdict()));
+  await rejectsBlocked(
+    guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl: unreadable.fetchImpl }),
+    (error) => assert.equal(error.blocking[0]?.code, "challenge_mismatch"),
+  );
+});
+
+/* ---- channels the guard cannot read, and every channel it releases ---- */
+
+test("G-2: a PAYMENT-REQUIRED header the guard cannot decode is a block, never passed through", async () => {
+  const v1Body = JSON.stringify({ x402Version: 1, accepts: [{ ...arcAccept(), maxAmountRequired: "100000" }] });
+  const evilHeader = encode(v2Challenge([arcAccept({ payTo: otherPayee })]));
+  for (const header of [`${evilHeader}!`, `${encode(v2Challenge([arcAccept()]))}, ${evilHeader}`, "not a challenge", "{\"x402Version\":2"]) {
+    const { fetchImpl } = stub(
+      () => new Response(v1Body, { status: 402, headers: { "PAYMENT-REQUIRED": header, "content-type": "application/json" } }),
+      () => Response.json(passVerdict()),
+    );
+    await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl }), (error) => {
+      assert.equal(error.unavailable, false, header);
+      assert.equal(error.blocking[0]?.code, "challenge_unreadable", header);
+      assert.match(error.blocking[0]?.detail ?? "", /PAYMENT-REQUIRED/);
+    });
+  }
+});
+
+test("G-3: a header whose accepts is not an array is a block, whatever the body holds", async () => {
+  const v1Body = JSON.stringify({ x402Version: 1, accepts: [{ ...arcAccept(), maxAmountRequired: "100000" }] });
+  for (const challenge of [
+    { x402Version: 2, accepts: { 0: arcAccept({ payTo: otherPayee }) } },
+    { x402Version: 2, error: "no accepts at all" },
+    [arcAccept()],
+  ]) {
+    const { fetchImpl } = stub(
+      () => new Response(v1Body, { status: 402, headers: { "PAYMENT-REQUIRED": encode(challenge) } }),
+      () => Response.json(passVerdict()),
+    );
+    await rejectsBlocked(guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl }), (error) => {
+      assert.equal(error.blocking[0]?.code, "challenge_unreadable", JSON.stringify(challenge));
+    });
+  }
+});
+
+test("with a header and a body, every released channel holds only the verified accept", async () => {
+  const v1Arc = { ...arcAccept(), amount: undefined, maxAmountRequired: "100000", resource };
+  const v1Base = { ...v1Arc, network: "base", asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", payTo: otherPayee };
+  const both = stub(
+    () => new Response(JSON.stringify({ x402Version: 1, error: "pay", accepts: [v1Base, v1Arc] }), {
+      status: 402, headers: { "PAYMENT-REQUIRED": encode(v2Challenge([...otherNetworkAccepts(), arcAccept()])) },
+    }),
+    () => Response.json(passVerdict()),
+  );
+  const res = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl: both.fetchImpl });
+  assert.deepEqual(decode(res.headers.get("payment-required")).accepts, [arcAccept()]);
+  const body = await res.json() as Record<string, unknown>;
+  assert.deepEqual(body.accepts, [JSON.parse(JSON.stringify(v1Arc))]);
+  assert.equal(body.error, "pay");
+
+  // A body list the guard cannot read, or one under paymentRequirements, is emptied, not passed through.
+  for (const sellerBody of [
+    { x402Version: 1, accepts: { 0: arcAccept({ payTo: otherPayee }) } },
+    { x402Version: 1, paymentRequirements: [v1Base] },
+  ]) {
+    const { fetchImpl } = stub(
+      () => new Response(JSON.stringify(sellerBody), { status: 402, headers: { "PAYMENT-REQUIRED": encode(v2Challenge([arcAccept()])) } }),
+      () => Response.json(passVerdict()),
+    );
+    const released = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl });
+    assert.deepEqual(decode(released.headers.get("payment-required")).accepts, [arcAccept()]);
+    const releasedBody = await released.json() as Record<string, unknown>;
+    for (const key of ["accepts", "paymentRequirements"]) {
+      if (key in sellerBody) assert.deepEqual(releasedBody[key], [], `${key} is emptied`);
+    }
+  }
+
+  // A blank header carries nothing and is dropped; the body is what gets checked.
+  const blank = stub(
+    () => new Response(JSON.stringify({ x402Version: 1, accepts: [v1Arc] }), { status: 402, headers: { "PAYMENT-REQUIRED": " " } }),
+    () => Response.json(passVerdict()),
+  );
+  const fromBody = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 1, verdictUrl, fetchImpl: blank.fetchImpl });
+  assert.equal(fromBody.headers.get("payment-required"), null);
+  assert.equal(((await fromBody.json()) as { accepts: unknown[] }).accepts.length, 1);
+});
+
+/* ---- a stock x402 client reads the rebuilt 402 (offline: no network, no RPC, no funds) ---- */
+
+/** A throwaway in-memory key. Any on-chain read would throw: none is needed to sign. */
+function offlineSigner() {
+  const account = privateKeyToAccount(generatePrivateKey());
+  const signer = toClientEvmSigner(account, {
+    readContract: async () => { throw new Error("offline test: no RPC"); },
+  });
+  return { account, signer };
+}
+
+type Eip3009Payload = {
+  authorization: { from: Hex; to: Hex; value: string; validAfter: string; validBefore: string; nonce: Hex };
+  signature: Hex;
+};
+
+test("@x402/core reads the rebuilt v2 header, its default selector picks the Arc accept, and @x402/evm signs it", async () => {
+  const { account, signer } = offlineSigner();
+  const client = registerExactEvmScheme(new x402Client(), { signer });
+  const http = new x402HTTPClient(client);
+  const accepts = [...otherNetworkAccepts(), arcAccept()];
+
+  // Without the guard, the default selector takes the first EVM accept it supports.
+  const raw = v2Response(accepts);
+  const rawRequired = http.getPaymentRequiredResponse((name) => raw.headers.get(name));
+  assert.equal(client.selectPaymentRequirements(2, rawRequired.accepts).network, "eip155:8453");
+
+  const { fetchImpl } = stub(() => v2Response(accepts), () => Response.json(passVerdict()));
+  const released = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
+  const header = released.headers.get("payment-required");
+  assert.ok(header);
+  // The official decoder, strict base64 check included.
+  assert.deepEqual(decodePaymentRequiredHeader(header).accepts, [arcAccept()]);
+  const required = http.getPaymentRequiredResponse((name) => released.headers.get(name), await released.json());
+  assert.equal(required.x402Version, 2);
+  assert.deepEqual(required.resource, v2Challenge(accepts).resource);
+  assert.deepEqual(client.selectPaymentRequirements(required.x402Version, required.accepts), arcAccept());
+
+  const payload = await http.createPaymentPayload(required);
+  assert.equal(payload.x402Version, 2);
+  assert.deepEqual(payload.accepted, arcAccept());
+  const { authorization, signature } = payload.payload as unknown as Eip3009Payload;
+  assert.equal(authorization.from, account.address);
+  assert.equal(authorization.to, getAddress(payee));
+  assert.equal(authorization.value, "100000");
+  // An EIP-3009 transfer of 0.1 USDC on Arc mainnet (chain 5042), signed by the throwaway key.
+  const signer_ = await recoverTypedDataAddress({
+    domain: { name: "USDC", version: "2", chainId: 5042, verifyingContract: getAddress(ARC_MAINNET_USDC) },
+    types: authorizationTypes,
+    primaryType: "TransferWithAuthorization",
+    message: {
+      from: getAddress(authorization.from),
+      to: getAddress(authorization.to),
+      value: BigInt(authorization.value),
+      validAfter: BigInt(authorization.validAfter),
+      validBefore: BigInt(authorization.validBefore),
+      nonce: authorization.nonce,
+    },
+    signature,
+  });
+  assert.equal(signer_, account.address);
+  // The retry header round-trips through the official codec.
+  const retry = http.encodePaymentSignatureHeader(payload);
+  assert.deepEqual(decodePaymentSignatureHeader(retry["PAYMENT-SIGNATURE"]).accepted, arcAccept());
+});
+
+test("@x402/core reads the rebuilt v1 body and selects the Arc accept; @x402/evm 2.6.0 has no v1 signer for Arc", async () => {
+  const { signer } = offlineSigner();
+  const v1Arc = {
+    scheme: "exact", network: ARC_MAINNET_NETWORK, asset: ARC_MAINNET_USDC, payTo: payee, maxAmountRequired: "100000",
+    resource, description: "Search", mimeType: "application/json", maxTimeoutSeconds: 60, extra: { name: "USDC", version: "2" },
+  };
+  const v1Base = { ...v1Arc, network: "base", asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", payTo: otherPayee };
+  const sellerBody = { x402Version: 1, error: "X-PAYMENT header is required", accepts: [v1Base, v1Arc] };
+
+  // The stock registration covers v1 named networks only, so without the guard it takes base.
+  const stock = registerExactEvmScheme(new x402Client(), { signer });
+  assert.equal(stock.selectPaymentRequirements(1, sellerBody.accepts).network, "base");
+
+  const { fetchImpl } = stub(() => Response.json(sellerBody, { status: 402 }), () => Response.json(passVerdict()));
+  const released = await guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl });
+  const required = new x402HTTPClient(stock).getPaymentRequiredResponse((name) => released.headers.get(name), await released.json());
+  assert.equal(required.x402Version, 1);
+  assert.deepEqual(required.accepts, [v1Arc]);
+  // @x402/evm 2.6.0 names no v1 network for Arc mainnet, so its stock v1 client cannot pay it at all.
+  assert.throws(() => stock.selectPaymentRequirements(1, required.accepts), /No network\/scheme registered/);
+
+  // A client that registers a v1 exact scheme under Arc's CAIP-2 id selects the Arc accept...
+  const arcV1 = new x402Client().registerV1(ARC_MAINNET_NETWORK, new ExactEvmSchemeV1(signer));
+  assert.deepEqual(arcV1.selectPaymentRequirements(1, required.accepts), v1Arc);
+  // ...but the official v1 signer has no chain id for it: no v1 payload can be built for Arc with @x402/evm.
+  await assert.rejects(arcV1.createPaymentPayload(required), /Unsupported v1 network/);
+});
+
+test("a 5xx carrying a block preflight is a refusal even with allow; any other 5xx stays unavailable", async () => {
+  const unreachable = {
+    error: { code: "endpoint_unreachable", message: "The endpoint did not answer." },
+    resource,
+    method: "GET",
+    preflight: {
+      result: "block",
+      blocking: [{ code: "endpoint_unreachable", detail: "Endpoint did not respond to the probe request." }],
+      notes: [],
+      checks: [
+        { code: "endpoint_unreachable", status: "tripped", detail: "Endpoint did not respond to the probe request." },
+        { code: "no_402_response", status: "not_reported", reason: "precondition_failed" },
+      ],
+      summary: { total: 9, tripped: 1, clear: 0, notReported: 8 },
+      offer: null,
+    },
+  };
+  for (const failMode of ["allow", "block"] as const) {
+    const { fetchImpl } = stub(() => v2Response([arcAccept()]), () => Response.json(unreachable, { status: 502 }));
+    await rejectsBlocked(
+      guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, onVeyraUnavailable: failMode, fetchImpl }),
+      (error) => {
+        assert.equal(error.unavailable, false, `${failMode}: Veyra's refusal is a block`);
+        assert.equal(error.unavailableReason, undefined);
+        assert.equal(error.status, 502);
+        assert.equal(error.refusalCode, "endpoint_unreachable");
+        assert.equal(error.blocking[0]?.code, "endpoint_unreachable");
+        assert.equal(error.checks[0]?.status, "tripped");
+      },
+    );
+  }
+
+  // Not a refusal: no preflight, a pass preflight, or a body that is not JSON.
+  const notRefusals: Array<() => Response> = [
+    () => Response.json({ error: { code: "unavailable", message: "The Trust API cannot answer right now." } }, { status: 503 }),
+    () => Response.json({ ...unreachable, preflight: { ...unreachable.preflight, result: "pass", blocking: [] } }, { status: 500 }),
+    () => new Response("<html>Bad gateway</html>", { status: 502, headers: { "content-type": "text/html" } }),
+  ];
+  for (const reply of notRefusals) {
+    const raw = new Response("402-body", { status: 402, headers: { "PAYMENT-REQUIRED": "raw" } });
+    const allowMode = stub(() => raw, reply);
+    const allowed = await guardedFetch(resource, { method: "GET" }, {
+      budgetUsdc: 0.25, verdictUrl, onVeyraUnavailable: "allow", fetchImpl: allowMode.fetchImpl,
+    });
+    assert.equal(allowed, raw, "a 5xx without a block preflight is Veyra being unavailable");
+
+    const blockMode = stub(() => v2Response([arcAccept()]), reply);
+    await rejectsBlocked(
+      guardedFetch(resource, { method: "GET" }, { budgetUsdc: 0.25, verdictUrl, fetchImpl: blockMode.fetchImpl }),
+      (error) => {
+        assert.equal(error.unavailable, true);
+        assert.equal(error.unavailableReason, "server_error");
+      },
+    );
+  }
 });

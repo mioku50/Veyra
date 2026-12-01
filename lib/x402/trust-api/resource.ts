@@ -5,7 +5,18 @@
 
 import { createHash } from "node:crypto";
 import { isAddress } from "viem";
-import { X402_PROBE_LIMITS, challengeDocsUrl, decodePaymentRequiredHeader, parseChallengeAccepts, type X402ProbeExpectation } from "../../providers/x402-probe.ts";
+import {
+  X402_PROBE_LIMITS,
+  acceptPriceAtomic,
+  challengeDocsUrl,
+  challengeVersion,
+  decodePaymentRequiredHeader,
+  parseChallengeAccepts,
+  readAcceptAmount,
+  readChallengeChannels,
+  type ChallengeChannels,
+  type X402ProbeExpectation,
+} from "../../providers/x402-probe.ts";
 import { fetchWithSsrfProtection } from "../../seller/ssrf.ts";
 import type { VerdictPreflight } from "./preflight.ts";
 
@@ -15,12 +26,15 @@ export type TrustApiErrorContext = {
   /** The preflight a refusal about the seller carries; absent on input errors. */
   preflight?: VerdictPreflight;
   resource?: string;
+  /** The URL that was requested, when it differs in form from `resource`. */
+  probedUrl?: string;
   method?: ProbeMethod;
 };
 
 export class TrustApiError extends Error {
   public readonly preflight?: VerdictPreflight;
   public readonly resource?: string;
+  public readonly probedUrl?: string;
   public readonly method?: ProbeMethod;
 
   constructor(
@@ -33,6 +47,7 @@ export class TrustApiError extends Error {
     this.name = "TrustApiError";
     this.preflight = context.preflight;
     this.resource = context.resource;
+    this.probedUrl = context.probedUrl;
     this.method = context.method;
   }
 }
@@ -74,6 +89,24 @@ export function normalizeResourceUrl(raw: unknown): string {
   return url.toString();
 }
 
+/**
+ * The URL a probe requests: the resource as the caller wrote it, validated as
+ * normalizeResourceUrl validates it (http or https, no user:password, the
+ * same errors), with the host lowercased and the fragment and default port
+ * dropped, but the path and query exactly as given.
+ *
+ * normalizeResourceUrl is an identity for evidence. It drops a trailing slash
+ * and sorts the query, and a probe of that form can reach a different
+ * endpoint than the one an agent is about to pay, or none at all when the
+ * server redirects between the two forms.
+ */
+export function probeTargetUrl(raw: unknown): string {
+  normalizeResourceUrl(raw);
+  const url = new URL(String(raw).trim());
+  url.hash = "";
+  return url.href;
+}
+
 export function resourceKeyFor(method: ProbeMethod, normalizedUrl: string): string {
   return createHash("sha256").update(`${method} ${normalizedUrl}`).digest("hex");
 }
@@ -101,9 +134,19 @@ export type ObservedAccept = {
   gatewayBatched: boolean;
 };
 
-export function readAccept(raw: Record<string, unknown>): ObservedAccept {
+/**
+ * Reads one accept. `options.x402Version` is the version its challenge
+ * declares: v1 clients sign maxAmountRequired, v2 clients amount. When an
+ * accept states both and they differ it is priced at the larger figure, never
+ * the smaller (see acceptPriceAtomic); the public preflight blocks it anyway.
+ * Takes an options object, so `accepts.map(readAccept)` stays harmless.
+ */
+export function readAccept(raw: Record<string, unknown>, options?: { x402Version?: number | null }): ObservedAccept {
   const scheme = String(raw.scheme ?? "");
-  const amountAtomic = String(raw.amount ?? raw.maxAmountRequired ?? "");
+  const x402Version = typeof options === "object" && options !== null ? options.x402Version ?? null : null;
+  const priced = acceptPriceAtomic(raw, x402Version);
+  const stated = readAcceptAmount(raw, x402Version);
+  const amountAtomic = priced ?? (stated.readable ? stated.atomic : "");
   const timeout = Number(raw.maxTimeoutSeconds);
   const extra = (raw.extra && typeof raw.extra === "object")
     ? raw.extra as Record<string, unknown>
@@ -114,7 +157,7 @@ export function readAccept(raw: Record<string, unknown>): ObservedAccept {
     asset: String(raw.asset ?? ""),
     payTo: String(raw.payTo ?? ""),
     amountAtomic,
-    priceUsdc: atomicToUsdc(amountAtomic),
+    priceUsdc: priced === null ? null : atomicToUsdc(priced),
     maxTimeoutSeconds: Number.isFinite(timeout) ? timeout : null,
     gatewayBatched: /gateway/i.test(scheme) || /gateway/i.test(String(extra.name ?? "")),
   };
@@ -137,7 +180,13 @@ export async function readX402Challenge(
   resource: string,
   method: ProbeMethod,
   fetchImpl?: (url: string, init: RequestInit) => Promise<Response>,
-): Promise<{ accepts: ObservedAccept[]; httpStatus: number | null; docsUrl: string | null }> {
+): Promise<{
+  accepts: ObservedAccept[];
+  httpStatus: number | null;
+  docsUrl: string | null;
+  /** Both places the challenge can be, read whichever one `accepts` came from. */
+  channels: ChallengeChannels | null;
+}> {
   const doFetch = fetchImpl
     ?? ((url: string, init: RequestInit) => fetchWithSsrfProtection(url, init, {
       maxTimeoutMs: X402_PROBE_LIMITS.timeoutMs,
@@ -155,26 +204,27 @@ export async function readX402Challenge(
   try {
     response = await doFetch(resource, init);
   } catch {
-    return { accepts: [], httpStatus: null, docsUrl: null };
+    return { accepts: [], httpStatus: null, docsUrl: null, channels: null };
   }
 
-  const headerChallenge = decodePaymentRequiredHeader(response.headers.get("payment-required"));
+  const headerValue = response.headers.get("payment-required");
+  const headerChallenge = decodePaymentRequiredHeader(headerValue);
   const header = parseChallengeAccepts(headerChallenge);
-  let parsed = header;
-  let challenge: unknown = headerChallenge;
-  if (!parsed) {
-    try {
-      challenge = JSON.parse(await response.text());
-      parsed = parseChallengeAccepts(challenge);
-    } catch {
-      parsed = null;
-      challenge = null;
-    }
+  /* The body is read even when the header is scored: a v1 client reads it. */
+  let body: unknown = null;
+  try {
+    body = JSON.parse(await response.text());
+  } catch {
+    body = null;
   }
+  const parsed = header ?? parseChallengeAccepts(body);
+  const challenge: unknown = header ? headerChallenge : body;
+  const x402Version = challengeVersion(challenge);
   return {
-    accepts: (parsed ?? []).map(readAccept),
+    accepts: (parsed ?? []).map((raw) => readAccept(raw, { x402Version })),
     httpStatus: response.status,
     docsUrl: challengeDocsUrl(challenge),
+    channels: response.status === 402 ? readChallengeChannels(headerValue, body) : null,
   };
 }
 

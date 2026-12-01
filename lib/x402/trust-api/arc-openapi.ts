@@ -58,9 +58,11 @@ function verdictPathItem() {
       operationId: "verdict",
       summary: entry.description,
       description: [
-        `Free, with no account and no key. ${BRAND.name} reads the endpoint's live HTTP 402 once, without paying, and evaluates its Arc mainnet USDC offer.`,
+        `Free, with no account and no key. ${BRAND.name} reads the endpoint's live HTTP 402 without paying and evaluates its Arc mainnet USDC offer.`,
+        "Every request it sends is unpaid and carries no payment header: usually one to read the 402 and one scored probe. Without `method` it tries the catalogued method, or POST, and then, if that finds no Arc offer, the other of GET and POST.",
         "Act on `preflight.result` and nothing else.",
         PREFLIGHT_MEANING_SENTENCE,
+        "`granted`, `decision` and `alerts` are legacy fields kept for older clients. They are not authoritative and can disagree with `preflight`.",
         "`preflight.checks` lists every evaluated condition, one entry each, in a fixed order, with status clear, tripped or not_reported; not_reported is never a pass.",
         "Payee comparisons are made only when a catalogue or saved-check record exists.",
         "If you pay, pay only the accept named in `preflight.offer`.",
@@ -74,7 +76,7 @@ function verdictPathItem() {
       },
       responses: {
         200: {
-          description: `The verdict. ${PREFLIGHT_MEANING_SENTENCE}`,
+          description: `The verdict. The answer is \`preflight.result\`; \`granted\`, \`decision\` and \`alerts\` are legacy, non-authoritative fields. ${PREFLIGHT_MEANING_SENTENCE}`,
           headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
           content: { "application/json": { schema: entry.schema.output } },
         },

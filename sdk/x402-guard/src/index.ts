@@ -89,8 +89,9 @@ export type GuardedFetchOptions = {
   /**
    * What to do when Veyra cannot answer (network error, timeout, 5xx, 429,
    * a security challenge page or an unreadable body). "allow" returns the raw,
-   * unfiltered 402: it is fail-open. A refusal from Veyra (any other 4xx) is a
-   * block whatever this says.
+   * unfiltered 402: it is fail-open. A refusal from Veyra (any other 4xx, or a
+   * 5xx whose JSON body carries a block preflight, such as 502
+   * endpoint_unreachable) is a block whatever this says.
    */
   onVeyraUnavailable?: "block" | "allow";
   /**
@@ -207,6 +208,22 @@ function isAbort(error: unknown): boolean {
   return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
 }
 
+/**
+ * A 5xx body that is Veyra's own refusal: JSON carrying a block preflight, as
+ * 502 endpoint_unreachable does. Null for anything else, which leaves the 5xx
+ * meaning "Veyra could not answer".
+ */
+async function serverRefusalBody(res: Response): Promise<Json | null> {
+  let body: unknown;
+  try {
+    body = JSON.parse(await res.text());
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    return null;
+  }
+  return isObject(body) && isVerdictPreflight(body.preflight) && body.preflight.result === "block" ? body : null;
+}
+
 /** Reads Veyra's answer. Throws Unavailable or Refused; returns a verdict only on 2xx. */
 async function readVerdict(res: Response): Promise<VeyraVerdictResponse> {
   const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
@@ -217,6 +234,12 @@ async function readVerdict(res: Response): Promise<VeyraVerdictResponse> {
   const twoHundred = res.status >= 200 && res.status < 300;
   const fourHundred = res.status >= 400 && res.status < 500;
   if (!twoHundred && !fourHundred) {
+    /* Veyra could not reach the seller (502 endpoint_unreachable) and says so
+       with a block preflight. That is a fact about the seller, not Veyra
+       being down: the agent has just had a 402 from it, so a seller that drops
+       or stalls Veyra's probe must not get the fail-open path. */
+    const refusal = res.status >= 500 ? await serverRefusalBody(res) : null;
+    if (refusal) throw new Refused(res.status, refusal);
     throw new Unavailable("server_error", `Veyra answered HTTP ${res.status}`, res.status);
   }
   let body: unknown;
@@ -262,18 +285,53 @@ function encodeChallengeHeader(value: unknown): string {
   return btoa(binary);
 }
 
-function acceptsOf(challenge: unknown): Json[] | null {
-  if (!isObject(challenge) || !Array.isArray(challenge.accepts)) return null;
-  return challenge.accepts.filter(isObject);
+/** The keys a challenge may list its accepts under. Both are rewritten on release. */
+const ACCEPT_LISTS = ["accepts", "paymentRequirements"] as const;
+
+/** The accepts a JSON body lists, as the server reads them; null when it lists none. */
+function bodyAcceptsOf(challenge: Json): Json[] | null {
+  for (const key of ACCEPT_LISTS) {
+    const list = challenge[key];
+    if (Array.isArray(list)) return list.filter(isObject);
+  }
+  return null;
+}
+
+/** The challenge with each accept list it has replaced by the one verified accept, or by none. */
+function withOnly(challenge: Json, accept: Json | null): Json {
+  const out: Json = { ...challenge };
+  for (const key of ACCEPT_LISTS) {
+    if (key in challenge) out[key] = accept ? [accept] : [];
+  }
+  return out;
 }
 
 function lower(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-function amountOf(accept: Json): string {
-  const raw = accept.amount ?? accept.maxAmountRequired;
-  return typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw.trim() : "";
+/**
+ * Every amount an accept states. x402 v2 clients sign `amount` and v1 clients
+ * `maxAmountRequired`, so both count. null when one of them is present but is
+ * neither a string nor a number.
+ */
+function amountsOf(accept: Json): string[] | null {
+  const amounts: string[] = [];
+  for (const field of ["amount", "maxAmountRequired"] as const) {
+    const raw = accept[field];
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw === "number") amounts.push(String(raw));
+    else if (typeof raw === "string") amounts.push(raw.trim());
+    else return null;
+  }
+  return amounts;
+}
+
+/** The figures an accept states, for counting offers: one figure when they agree. */
+function amountKey(accept: Json): string {
+  const amounts = amountsOf(accept);
+  if (amounts === null) return "unreadable";
+  return [...new Set(amounts.map((amount) => atomic(amount)?.toString() ?? amount))].join("|");
 }
 
 function atomic(value: string): bigint | null {
@@ -326,15 +384,23 @@ function expectedOffer(verdict: VeyraVerdictResponse, budgetUsdc: number): Expec
   };
 }
 
+/**
+ * Whether a client signing this accept pays exactly what Veyra evaluated. Every
+ * amount the accept states must be the evaluated amount (or, after a zero
+ * quote, within the budget), because which one is signed depends on the client.
+ */
 function matches(accept: Json, expected: ExpectedOffer): boolean {
   if (lower(accept.scheme) !== expected.scheme) return false;
   if (lower(accept.network) !== expected.network) return false;
   if (lower(accept.asset) !== expected.asset) return false;
   if (lower(accept.payTo) !== expected.payTo) return false;
-  const amount = amountOf(accept);
-  if (expected.amountAtomic !== null) return sameAmount(amount, expected.amountAtomic);
-  const value = atomic(amount);
-  return value !== null && value <= expected.maxAtomic;
+  const amounts = amountsOf(accept);
+  if (amounts === null || amounts.length === 0) return false;
+  return amounts.every((amount) => {
+    if (expected.amountAtomic !== null) return sameAmount(amount, expected.amountAtomic);
+    const value = atomic(amount);
+    return value !== null && value <= expected.maxAtomic;
+  });
 }
 
 /** Distinct Arc mainnet USDC (payee, amount) pairs a client could sign. */
@@ -343,8 +409,7 @@ function arcPairs(accepts: Json[]): string[] {
   for (const accept of accepts) {
     if (lower(accept.network) !== ARC_MAINNET_NETWORK || lower(accept.asset) !== ARC_MAINNET_USDC) continue;
     if (lower(accept.scheme) !== "exact") continue;
-    const amount = amountOf(accept);
-    pairs.add(`${lower(accept.payTo)}:${atomic(amount)?.toString() ?? amount}`);
+    pairs.add(`${lower(accept.payTo)}:${amountKey(accept)}`);
   }
   return [...pairs];
 }
@@ -357,20 +422,39 @@ type GuardFailure = {
 
 /**
  * Keeps only the accept Veyra evaluated. Returns the rebuilt 402, or the reason
- * it cannot be released.
+ * it cannot be released. Fails closed: a PAYMENT-REQUIRED header the guard
+ * cannot read is never passed through, and every channel it releases (the
+ * header for x402 v2 clients, the body for v1 clients) holds the verified
+ * accept or none.
  */
 async function releaseVerifiedAccept(upstream: Response, verdict: VeyraVerdictResponse, budgetUsdc: number)
   : Promise<Response | GuardFailure> {
   const headerName = "payment-required";
   const headerValue = upstream.headers.get(headerName);
-  const headerChallenge = headerValue ? decodeChallengeHeader(headerValue) : null;
-  const headerAccepts = acceptsOf(headerChallenge);
-  const bodyText = await upstream.text();
-  let bodyChallenge: unknown = null;
-  if (bodyText.trim()) {
-    try { bodyChallenge = JSON.parse(bodyText); } catch { bodyChallenge = null; }
+  let headerChallenge: Json | null = null;
+  let headerAccepts: Json[] | null = null;
+  if (headerValue !== null && headerValue.trim() !== "") {
+    const decoded = decodeChallengeHeader(headerValue);
+    if (!isObject(decoded) || !Array.isArray(decoded.accepts)) {
+      return {
+        code: "challenge_unreadable",
+        detail: "The seller's PAYMENT-REQUIRED header is not a base64 JSON challenge with an accepts array, so what an x402 v2 client would sign there cannot be checked.",
+      };
+    }
+    headerChallenge = decoded;
+    headerAccepts = decoded.accepts.filter(isObject);
   }
-  const bodyAccepts = acceptsOf(bodyChallenge);
+  const bodyText = await upstream.text();
+  let bodyChallenge: Json | null = null;
+  if (bodyText.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(bodyText);
+      bodyChallenge = isObject(parsed) ? parsed : null;
+    } catch {
+      bodyChallenge = null;
+    }
+  }
+  const bodyAccepts = bodyChallenge ? bodyAcceptsOf(bodyChallenge) : null;
   if (!headerAccepts && !bodyAccepts) {
     return {
       code: "challenge_unreadable",
@@ -397,7 +481,7 @@ async function releaseVerifiedAccept(upstream: Response, verdict: VeyraVerdictRe
   if (headerAccepts ? !headerMatch : !bodyMatch) {
     return {
       code: "challenge_mismatch",
-      detail: "No accept in the seller's 402 matches the payee, amount, network and asset Veyra evaluated.",
+      detail: "No accept in the seller's 402 matches the scheme, network, asset, payee and amount Veyra evaluated. Every amount an accept states (amount and maxAmountRequired) must be that amount.",
       meta: { payTo: expected.payTo, amountAtomic: expected.amountAtomic ?? "0", network: expected.network },
     };
   }
@@ -405,12 +489,16 @@ async function releaseVerifiedAccept(upstream: Response, verdict: VeyraVerdictRe
   const headers = new Headers(upstream.headers);
   headers.delete("content-length");
   headers.delete("content-encoding");
-  if (headerAccepts && isObject(headerChallenge)) {
-    headers.set(headerName, encodeChallengeHeader({ ...headerChallenge, accepts: [headerMatch] }));
+  if (headerChallenge) {
+    headers.set(headerName, encodeChallengeHeader(withOnly(headerChallenge, headerMatch)));
+  } else {
+    // A blank header carries nothing to check; it is not passed through either.
+    headers.delete(headerName);
   }
   let outBody = bodyText;
-  if (bodyAccepts && isObject(bodyChallenge)) {
-    outBody = JSON.stringify({ ...bodyChallenge, accepts: bodyMatch ? [bodyMatch] : [] });
+  if (bodyChallenge && ACCEPT_LISTS.some((key) => key in bodyChallenge)) {
+    // Filtered even when its list is unreadable, so no other accept survives in it.
+    outBody = JSON.stringify(withOnly(bodyChallenge, bodyMatch));
   }
   return new Response(outBody === "" ? null : outBody, {
     status: upstream.status,
@@ -454,7 +542,7 @@ function hasCredentials(resource: string): boolean {
  * fetch that asks Veyra before an x402 payment. Non-402 answers pass through.
  * On a 402 it requests Veyra's free verdict and:
  * - on pass, returns a rebuilt 402 holding only the Arc accept Veyra evaluated;
- * - on block or a refusal (any 4xx), throws VeyraBlockedError;
+ * - on block or a refusal (any 4xx, or a 5xx carrying a block preflight), throws VeyraBlockedError;
  * - when Veyra cannot answer, throws (default) or returns the raw 402 ("allow").
  */
 export async function guardedFetch(

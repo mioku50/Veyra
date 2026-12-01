@@ -172,7 +172,8 @@ export async function checkArcListing(
     listed_payee: listing.listed_payee,
     drift,
     failed_checks: failedChecks,
-    latency_ms: probe.latencyMs !== null && Number.isFinite(probe.latencyMs) && probe.latencyMs >= 0
+    // Without an HTTP answer the probe timed only the failure, not a response.
+    latency_ms: probe.httpStatus !== null && probe.latencyMs !== null && Number.isFinite(probe.latencyMs) && probe.latencyMs >= 0
       ? Math.round(probe.latencyMs)
       : null,
   };
@@ -272,17 +273,112 @@ function since(ms: number) {
   return new Date(Date.now() - ms).toISOString();
 }
 
-export async function listArcOfferIndex(page: number, term: string) {
+/** The latest unpaid check of one listing, as the index page shows it. */
+export type ArcOfferLatestCheck = {
+  checkedAt: string;
+  httpStatus: number | null;
+  errorCategory: string | null;
+  arcChallenge: boolean;
+  drift: string[];
+  failedChecks: string[];
+  /** The Arc USDC payee the live 402 named, lowercase, or null. */
+  livePayee: string | null;
+  /** The live price in atomic USDC (6 decimals), or null when none was quoted. */
+  liveAmount: string | null;
+  liveRail: OfferAccept["rail"] | null;
+};
+
+export type ArcOfferIndexItem = ArcOfferListing & { latestCheck: ArcOfferLatestCheck | null };
+
+export type ArcOfferIndexPage = {
+  items: ArcOfferIndexItem[];
+  more: boolean;
+  /** False when the latest checks could not be read; every latestCheck is then null. */
+  latestChecksRead: boolean;
+};
+
+export type ArcOfferIndexListOptions = {
+  /** Only listings with this HTTP method. Anything else lists both. */
+  method?: "GET" | "POST" | null;
+};
+
+const LATEST_CHECK_FIELDS = "resource_key, checked_at, http_status, error_category, arc_challenge, live_amount, live_payee, live_rail, drift, failed_checks";
+const LATEST_CHECKS_LIMIT = 1_000;
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+function latestCheckFrom(row: Record<string, unknown>): ArcOfferLatestCheck {
+  const payee = typeof row.live_payee === "string" ? row.live_payee.toLowerCase() : null;
+  const amount = typeof row.live_amount === "string" && /^\d{1,30}$/.test(row.live_amount) ? row.live_amount : null;
+  return {
+    checkedAt: String(row.checked_at ?? ""),
+    httpStatus: typeof row.http_status === "number" ? row.http_status : null,
+    errorCategory: typeof row.error_category === "string" ? row.error_category : null,
+    arcChallenge: row.arc_challenge === true,
+    drift: stringList(row.drift),
+    failedChecks: stringList(row.failed_checks),
+    livePayee: payee,
+    liveAmount: amount,
+    liveRail: row.live_rail === "wallet" || row.live_rail === "gateway_deposit" ? row.live_rail : null,
+  };
+}
+
+/**
+ * The latest check per listing, in one query: every check of these keys,
+ * newest first, keeping the first seen per key. Null when the read failed.
+ */
+async function readLatestChecks(
+  db: ReturnType<typeof getByoaClient>,
+  keys: string[],
+): Promise<Map<string, ArcOfferLatestCheck> | null> {
+  const latest = new Map<string, ArcOfferLatestCheck>();
+  if (keys.length === 0) return latest;
   try {
-    let query = getByoaClient().from(INDEX).select(PUBLIC_FIELDS)
+    const { data, error } = await db.from(CHECKS).select(LATEST_CHECK_FIELDS)
+      .in("resource_key", keys)
+      .order("checked_at", { ascending: false })
+      .limit(LATEST_CHECKS_LIMIT)
+      .abortSignal(AbortSignal.timeout(3_000));
+    if (error || !Array.isArray(data)) return null;
+    for (const row of data as Array<Record<string, unknown>>) {
+      const key = typeof row.resource_key === "string" ? row.resource_key : null;
+      if (key && keys.includes(key) && !latest.has(key)) latest.set(key, latestCheckFrom(row));
+    }
+    return latest;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One page of the 7-day index, each listing with its latest unpaid check.
+ * `options.method` narrows the page to GET or POST listings.
+ */
+export async function listArcOfferIndex(
+  page: number,
+  term: string,
+  options: ArcOfferIndexListOptions = {},
+): Promise<ArcOfferIndexPage | null> {
+  try {
+    const db = getByoaClient();
+    let query = db.from(INDEX).select(PUBLIC_FIELDS)
       .gte("listed_at", since(INDEX_WINDOW_MS))
       .order("resource_key", { ascending: true });
     if (term) query = query.ilike("resource", `%${term}%`);
+    if (options.method === "GET" || options.method === "POST") query = query.eq("method", options.method);
     const start = (page - 1) * ARC_INDEX_PAGE_SIZE;
     const { data, error } = await query.range(start, start + ARC_INDEX_PAGE_SIZE).abortSignal(AbortSignal.timeout(3_000));
     if (error) return null;
-    const rows = data as ArcOfferListing[];
-    return { items: rows.slice(0, ARC_INDEX_PAGE_SIZE), more: rows.length > ARC_INDEX_PAGE_SIZE };
+    const rows = (data ?? []) as ArcOfferListing[];
+    const listings = rows.slice(0, ARC_INDEX_PAGE_SIZE);
+    const latest = await readLatestChecks(db, listings.map((listing) => listing.resource_key));
+    return {
+      items: listings.map((listing) => ({ ...listing, latestCheck: latest?.get(listing.resource_key) ?? null })),
+      more: rows.length > ARC_INDEX_PAGE_SIZE,
+      latestChecksRead: latest !== null,
+    };
   } catch {
     return null;
   }
@@ -321,12 +417,15 @@ export type ArcOfferIndexSummary = {
   checkedEndpoints7d: number;
   /** Distinct hostnames among those checked listings. */
   checkedHosts7d: number;
+  /** True when a window read stopped at the row cap: every count is then a lower bound. */
+  truncated: boolean;
 };
 
 export function summarizeArcOfferIndex(
   listings: ReadonlyArray<{ hostname: string; resource_key?: string }>,
   checks: ReadonlyArray<{ arc_challenge: boolean; resource_key?: string }>,
   asOf: string,
+  truncated = false,
 ): ArcOfferIndexSummary {
   const hosts = new Set<string>();
   for (const listing of listings) {
@@ -355,20 +454,30 @@ export function summarizeArcOfferIndex(
     asOf,
     checkedEndpoints7d,
     checkedHosts7d: checkedHosts.size,
+    truncated,
   };
 }
 
+/** The most rows one window read takes, in pages of WINDOW_PAGE_SIZE. */
+export const ARC_INDEX_WINDOW_ROW_CAP = 25_000;
+const WINDOW_PAGE_SIZE = 500;
+
+/**
+ * Reads a window page by page, up to ARC_INDEX_WINDOW_ROW_CAP rows. A read
+ * that stops at the cap with a full last page says so (truncated), so the
+ * counts built on it are not presented as complete. Null when a page fails.
+ */
 async function readWindowRows<T>(
   readPage: (start: number, end: number) => PromiseLike<{ data: unknown; error: unknown }>,
-): Promise<T[] | null> {
+): Promise<{ rows: T[]; truncated: boolean } | null> {
   const rows: T[] = [];
-  for (let start = 0; start < 25_000; start += 500) {
-    const { data, error } = await readPage(start, start + 499);
+  for (let start = 0; start < ARC_INDEX_WINDOW_ROW_CAP; start += WINDOW_PAGE_SIZE) {
+    const { data, error } = await readPage(start, start + WINDOW_PAGE_SIZE - 1);
     if (error || !Array.isArray(data)) return null;
     rows.push(...(data as T[]));
-    if (data.length < 500) break;
+    if (data.length < WINDOW_PAGE_SIZE) return { rows, truncated: false };
   }
-  return rows;
+  return { rows, truncated: true };
 }
 
 export async function readArcOfferIndexSummary(now = new Date()): Promise<ArcOfferIndexSummary | null> {
@@ -393,7 +502,7 @@ export async function readArcOfferIndexSummary(now = new Date()): Promise<ArcOff
       ),
     ]);
     if (!listings || !checks) return null;
-    return summarizeArcOfferIndex(listings, checks, now.toISOString());
+    return summarizeArcOfferIndex(listings.rows, checks.rows, now.toISOString(), listings.truncated || checks.truncated);
   } catch {
     return null;
   }

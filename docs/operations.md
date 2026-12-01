@@ -146,4 +146,6 @@ Circle Discovery, Coinbase Bazaar and the current Arc ERC-8004 snapshot supply p
 
 Each batch leases at most 72 endpoints and sends one unpaid request per listing, using the listed HTTP method. The schedule is best effort, and an interrupted lease expires after five minutes. Checked endpoints become eligible again after 72 hours, or when the listed terms change. Actual coverage depends on completed batches and the source inventory. Check results are retained for 30 days. An Arc USDC challenge shows the terms the endpoint advertised for that request. It provides no settlement or delivery evidence.
 
+`npm run arc-state:snapshot` stores the current month's State of Arc x402 figures in `arc_state_snapshots`, once. A month that already has a row keeps it, and the run says nothing was written: listings are overwritten and checks are deleted after 30 days, so a later run could not reproduce the stored figures. `--at=<ISO timestamp>` recomputes a past moment from today's tables and is accepted only with `--dry-run`, which prints the report and writes nothing.
+
 `/api/status` includes Nova's last persisted scheduler tick. A stale status warrants checking the **Nova Scheduler** workflow and its latest run. Due briefs can refresh in two concurrent workers within the shared tick budget.
