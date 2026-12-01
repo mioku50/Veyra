@@ -140,6 +140,27 @@ export function headline(view: ReadoutView): string {
   return HEADLINE[view.result];
 }
 
+export type TargetLine = {
+  /** The URL the readout is about: the one requested, else the identity. */
+  url: string | null;
+  /** The identity the answer is filed under, when it differs from the URL requested. */
+  filedUnder: string | null;
+};
+
+/**
+ * The readout's target. The API requests the URL as given (probedUrl) and
+ * files the answer under the URL normalized (resource: no trailing slash,
+ * sorted query); "/quote/" and "/quote" can be different endpoints, so the
+ * readout names the one that was requested and says where it is filed.
+ */
+export function targetLine(view: Pick<ReadoutView, "probedUrl" | "resource">): TargetLine {
+  const url = view.probedUrl ?? view.resource;
+  const filedUnder = view.probedUrl && view.resource && view.probedUrl !== view.resource ? view.resource : null;
+  return { url, filedUnder };
+}
+
+export const PROBED_AS_GIVEN = "probed as given; filed under";
+
 export function trippedCodes(view: ReadoutView): string[] {
   return view.checks.filter((check) => check.status === "tripped").map((check) => check.code);
 }

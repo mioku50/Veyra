@@ -10,6 +10,7 @@ import { formatUsdc6, formatUtcClock, formatUtcSecond, shortHex } from "./format
 import {
   LEGEND,
   PASS_DOES_NOT_MEAN,
+  PROBED_AS_GIVEN,
   STATUS_LABEL,
   headline,
   humanise,
@@ -18,6 +19,7 @@ import {
   observationsLine,
   reasonLabel,
   referenceSourceLabel,
+  targetLine,
   trippedCodes,
   verdictSentences,
   type MeasurementRow,
@@ -48,6 +50,7 @@ type ReadoutPanelProps = {
  */
 export function ReadoutPanel({ view, budgetUsdc, isExample = false, capturedAt = null, idPrefix = "readout", headingRef }: ReadoutPanelProps) {
   const budget = view.budgetUsdc ?? budgetUsdc;
+  const target = targetLine(view);
   const rows = measurementRows(view, budget);
   const tripped = trippedCodes(view);
   const issued = formatUtcSecond(view.issuedAt ?? view.evaluatedAt);
@@ -104,7 +107,12 @@ export function ReadoutPanel({ view, budgetUsdc, isExample = false, capturedAt =
       <div className="ins-target">
         <div className="ins-anywhere">
           {view.method ? <span className="ins-method">{view.method}</span> : null}
-          {view.resource ?? "Resource not reported"}
+          {target.url ?? "Resource not reported"}
+          {target.filedUnder ? (
+            <span className="ins-target-note">
+              {PROBED_AS_GIVEN} {target.filedUnder}
+            </span>
+          ) : null}
         </div>
         <div>
           <span className="ins-label">Budget</span> {budget !== null ? `${formatUsdc6(budget)} USDC` : "not reported"}

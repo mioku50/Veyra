@@ -10,7 +10,6 @@ import { readArcOfferDetail, type ArcOfferCheck } from "@/lib/discovery/arc-offe
 import { VEYRA_ORIGIN } from "@/lib/erc8004/veyra-registration";
 import { SITE_OPEN_GRAPH_IMAGE } from "@/lib/home-metadata";
 import { ARC_TRUST_API } from "@/lib/x402/trust-api/arc-mainnet";
-import { normalizeResourceUrl } from "@/lib/x402/trust-api/resource";
 import { TRUST_API_MAX_BUDGET_USDC } from "@/lib/x402/trust-api/verdict";
 import { LiveVerdictForm } from "./live-verdict";
 
@@ -78,8 +77,9 @@ export default async function ArcOfferDetail({ params }: Props) {
   }
 
   const { listing, checks } = offer;
-  // The index keeps trailing slashes. A live verdict must target this exact listing.
-  const canCheckLive = normalizeResourceUrl(listing.resource) === listing.resource;
+  /* The live check sends the listing's URL as listed, trailing slash kept: the
+     verdict requests the URL as given and looks the listing up under its own
+     key first, so a "/quote/" listing is checked as "/quote/". */
   const listedAt = formatUtcMinute(listing.listed_at);
   return (
     <main className="ins-wrap ins-listing">
@@ -120,22 +120,20 @@ export default async function ArcOfferDetail({ params }: Props) {
         </div>
       </header>
 
-      {canCheckLive ? (
-        <section className="ins-sec" aria-labelledby="live-heading">
-          <SectionHeader n="01" id="live-heading" title="Live preflight" meta="free · unpaid requests, no payment header · valid 5 min" />
-          <LiveVerdictForm
-            key={listing.resource_key}
-            resource={listing.resource}
-            method={listing.method}
-            listedPrice={formatUnits(BigInt(listing.listed_amount), 6)}
-            maxBudget={TRUST_API_MAX_BUDGET_USDC}
-          />
-        </section>
-      ) : null}
+      <section className="ins-sec" aria-labelledby="live-heading">
+        <SectionHeader n="01" id="live-heading" title="Live preflight" meta="free · unpaid requests, no payment header · valid 5 min" />
+        <LiveVerdictForm
+          key={listing.resource_key}
+          resource={listing.resource}
+          method={listing.method}
+          listedPrice={formatUnits(BigInt(listing.listed_amount), 6)}
+          maxBudget={TRUST_API_MAX_BUDGET_USDC}
+        />
+      </section>
 
       <section className="ins-sec" aria-labelledby="saved-heading">
         <SectionHeader
-          n={canCheckLive ? "02" : "01"}
+          n="02"
           id="saved-heading"
           title="Saved unpaid checks"
           meta={checks ? `latest ${checks.length} · each with its time` : "not reported"}

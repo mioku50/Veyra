@@ -1169,6 +1169,15 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   line-height: 1.45;
 }
 
+/* "probed as given; filed under …" when the URL requested and the identity differ. */
+.ins-target-note {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .ins-method {
   margin-right: 8px;
   padding: 1px 6px;

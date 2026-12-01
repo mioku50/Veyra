@@ -38,6 +38,7 @@ import {
   NO_ANSWER_HEADLINE,
   PASS_DOES_NOT_MEAN,
   PREFLIGHT_MEANING,
+  PROBED_AS_GIVEN,
   REASON_LABEL,
   TRIPPED_SENTENCE,
   evaluatedLine,
@@ -53,6 +54,7 @@ import {
   reasonLabel,
   referenceSourceLabel,
   tallyLine,
+  targetLine,
   verdictSentences,
 } from "../components/instrument/plain-language.ts";
 import { HOME_LEDE } from "../lib/home-metadata.ts";
@@ -1043,3 +1045,24 @@ assert(statePage.includes("index7d?.truncated === true") && statePage.includes("
   "the colophon marks the 7-day index as lower bounds when truncated");
 
 console.log("[instrument-ui-test] passed: lower bounds (home index gauges and coverage line, /state colophon and since-prior coverage)");
+
+/* ── The URL that was probed ── */
+// The live readout names the URL requested, and where the answer is filed when that differs.
+const slashBody = { ...contractPassBody, resource: RESOURCE, probedUrl: RESOURCE + "/" };
+const slashView = asReadout(readVerdictView(200, slashBody));
+assert.equal(slashView.probedUrl, RESOURCE + "/");
+assert.deepEqual(targetLine(slashView), { url: RESOURCE + "/", filedUnder: RESOURCE });
+assert.deepEqual(targetLine(asReadout(readVerdictView(200, { ...contractPassBody, probedUrl: RESOURCE }))), { url: RESOURCE, filedUnder: null });
+assert.deepEqual(targetLine(contractPass), { url: RESOURCE, filedUnder: null }, "an older body without probedUrl shows resource");
+const slashRefusal = asReadout(readVerdictView(422, { ...refusalBody, probedUrl: refusalBody.resource + "/" }));
+assert.equal(slashRefusal.probedUrl, refusalBody.resource + "/", "a refusal carries probedUrl too");
+assert.deepEqual(targetLine(slashRefusal), { url: refusalBody.resource + "/", filedUnder: refusalBody.resource });
+assert.equal(PROBED_AS_GIVEN, "probed as given; filed under");
+assert(readoutSource.includes("{target.url ?? \"Resource not reported\"}") && readoutSource.includes("{PROBED_AS_GIVEN} {target.filedUnder}"),
+  "the readout's target row shows probedUrl and the note");
+
+// /check/<key> sends the listing's URL as listed, trailing slash kept: the verdict probes the URL as given.
+assert(!listingPage.includes("canCheckLive") && !listingPage.includes("normalizeResourceUrl"), "no listing withholds the live check");
+assert(listingPage.includes("resource={listing.resource}"));
+
+console.log("[instrument-ui-test] passed: the readout names the URL probed and where the answer is filed; trailing-slash listings are checked live");

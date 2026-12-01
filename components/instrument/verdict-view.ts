@@ -118,7 +118,10 @@ export type ReadoutView = {
   notes: SignalView[];
   offer: OfferView | null;
   refusal: { code: string; message: string | null } | null;
+  /** The identity the answer is filed under: the URL normalized (no trailing slash, sorted query). */
   resource: string | null;
+  /** The URL that was requested, trailing slash and query as given. Null on older servers. */
+  probedUrl: string | null;
   method: string | null;
   network: string | null;
   payTo: string | null;
@@ -372,6 +375,8 @@ export function readVerdictView(status: number, body: unknown): VerdictView {
     offer: refusal ? null : readOffer(preflight, body, priceUsdc),
     refusal: refusal ? { code: (error && str(error.code)) ?? `http_${status}`, message: error ? str(error.message) : null } : null,
     resource: str(body.resource),
+    // On a verdict and on a refusal that carries a preflight alike.
+    probedUrl: str(body.probedUrl),
     method: str(body.method),
     network: refusal ? null : str(body.network),
     payTo: refusal ? null : str(body.payTo),

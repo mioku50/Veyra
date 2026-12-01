@@ -141,6 +141,49 @@ async function execute(name: string, ...args: string[]) {
   if (status !== 0) throw new Error(`${name} exited with ${status}`);
 }
 
+/* A listing whose URL ends in a slash is checked as listed: the verdict
+   requests the URL as given and files the answer under the normalized URL,
+   and the readout names both. */
+async function checkTrailingSlashLiveVerdict() {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    const verdictUrl = baseUrl + "/api/x402/v1/verdict";
+    const requests: BrowserRequest[] = [];
+    const extraRequests: string[] = [];
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      if (request.url() === verdictUrl) {
+        requests.push(request);
+        return route.fulfill({
+          status: 200,
+          json: {
+            resource, probedUrl: resource + "/", method: "POST", payTo: payee, network: "eip155:5042", priceUsdc: 0.012,
+            issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 300_000).toISOString(), signed: false,
+            preflight: { result: "pass", blocking: [], notes: [] },
+          },
+        });
+      }
+      if (new URL(request.url()).origin !== baseUrl || request.method() !== "GET") {
+        extraRequests.push(request.method() + " " + request.url());
+        return route.abort();
+      }
+      return route.continue();
+    });
+    await page.goto(baseUrl + "/check/" + trailingSlashKey, { waitUntil: "networkidle" });
+    await page.getByRole("heading", { name: "Live preflight" }).waitFor();
+    await page.getByRole("button", { name: "Run preflight →", exact: true }).click();
+    await page.getByRole("heading", { name: "No concrete reason not to pay.", exact: true }).waitFor();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].postDataJSON(), { resource: resource + "/", method: "POST", budgetUsdc: 0.012 },
+      "the live check sends the listing's URL as listed, trailing slash kept");
+    await page.getByText("probed as given; filed under " + resource, { exact: false }).first().waitFor();
+    assert.deepEqual(extraRequests, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 async function checkLiveVerdict() {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -358,6 +401,9 @@ try {
   const trailingSlashDetail = await trailingSlashOffer.text();
   assert(trailingSlashDetail.includes(resource + "/"));
   assert(!trailingSlashDetail.includes("Free live verdict"));
+  // The verdict now requests the URL as given, so a trailing-slash listing is offered the live check too.
+  assert(trailingSlashDetail.includes("Live preflight"), "a trailing-slash listing offers the live check");
+  await checkTrailingSlashLiveVerdict();
   for (const key of ["incorrect-key", "f".repeat(64)]) {
     const unknown = await fetch(baseUrl + "/check/" + key);
     assert.equal(unknown.status, 404);
