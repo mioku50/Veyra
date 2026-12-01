@@ -27,6 +27,8 @@
      that fits a phone, and a result scroll that honours reduced motion;
    - /check: the labelled method select round-trips ?method= and the list
      holds only that method, and the table says it scrolls on a phone;
+   - a live BLOCK and a 422 refusal: the stamp's tally stays one line inside
+     its cell, beside the stamp;
    - the listing 404 offers the index search. */
 
 import assert from "node:assert/strict";
@@ -93,18 +95,65 @@ function mockPass() {
   };
 }
 
+/** The contract BLOCK (budget 0.01): over_budget tripped. */
+function mockBlock() {
+  const body = mockPass();
+  const detail = "Quoted price 0.100000 USDC exceeds caller budget 0.010000 USDC.";
+  body.preflight.result = "block";
+  body.preflight.blocking = [{ code: "over_budget", detail }] as typeof body.preflight.blocking;
+  body.preflight.checks = body.preflight.checks.map((check) => check.code === "over_budget"
+    ? { code: "over_budget", status: "tripped", measured: "0.100000", reference: { source: "caller_budget", value: "0.010000" }, detail }
+    : check) as typeof body.preflight.checks;
+  body.preflight.summary = { total: 9, tripped: 1, clear: 7, notReported: 1 };
+  return body;
+}
+
+/** The contract 422 (§4): arc_mainnet_not_offered, with its block preflight. */
+function mockRefusal422() {
+  const evaluatedAt = new Date().toISOString();
+  const skipped = (code: string) => ({ code, status: "not_reported", reason: "precondition_failed" });
+  const detail = "No valid Arc mainnet (eip155:5042) USDC payment option is present.";
+  return {
+    error: { code: "arc_mainnet_not_offered", message: "The endpoint offered no usable Arc mainnet USDC option in its live x402 challenge." },
+    resource: EXAMPLE_RESOURCE,
+    method: "POST",
+    preflight: {
+      result: "block",
+      blocking: [{ code: "arc_mainnet_usdc_missing", detail, meta: { network: null } }],
+      notes: [],
+      checks: [
+        { code: "endpoint_unreachable", status: "clear" },
+        { code: "no_402_response", status: "clear", measured: 402 },
+        { code: "challenge_unparseable", status: "clear" },
+        skipped("critical_failure"),
+        { code: "arc_mainnet_usdc_missing", status: "tripped", detail },
+        skipped("multiple_arc_offers"),
+        skipped("over_budget"),
+        skipped("payto_differs_from_catalog"),
+        skipped("payto_differs_from_last_check"),
+      ],
+      summary: { total: 9, tripped: 1, clear: 3, notReported: 5 },
+      offer: null,
+      meaning: "pass means no concrete reason not to pay was found.",
+      evaluatedAt,
+    },
+  };
+}
+
 /* ── Request guard: GET on this origin only; the verdict is mocked ── */
-type Guard = { verdicts: BrowserRequest[]; blocked: string[] };
+type VerdictReply = { status: number; body: unknown };
+type Guard = { verdicts: BrowserRequest[]; blocked: string[]; reply: () => VerdictReply };
 
 async function guard(context: BrowserContext): Promise<Guard> {
-  const state: Guard = { verdicts: [], blocked: [] };
+  const state: Guard = { verdicts: [], blocked: [], reply: () => ({ status: 200, body: mockPass() }) };
   await context.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === ORIGIN && url.pathname === VERDICT_PATH) {
       state.verdicts.push(request);
       if (request.method() === "POST") {
-        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(mockPass()) });
+        const { status, body } = state.reply();
+        return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
       }
       state.blocked.push(`${request.method()} ${request.url()}`);
       return route.abort();
@@ -532,6 +581,48 @@ try {
   }
   summary.push(`/check: Method (All, GET, POST) round-trips ?method= through search and page links and filters the list (${filteredRows} GET rows, no other method); 'scrolls →' only below 760px`);
 
+  /* A live BLOCK and a refusal: the tally beside the stamp stays one line in its cell. */
+  for (const viewport of WIDTHS) {
+    const { context, page, requests } = await open(browser, { ...viewport, scheme: "light" });
+    for (const [name, reply] of [
+      ["BLOCK", () => ({ status: 200, body: mockBlock() })],
+      ["422 refusal", () => ({ status: 422, body: mockRefusal422() })],
+    ] as Array<[string, () => VerdictReply]>) {
+      const where = `${name} at ${viewport.width}px`;
+      requests.reply = reply;
+      await load(page, "/");
+      await page.getByLabel("Target URL").fill(EXAMPLE_RESOURCE);
+      await page.getByRole("button", { name: "Run preflight →", exact: true }).click();
+      await page.getByRole("heading", { name: "Do not pay.", exact: true }).waitFor();
+      const tally = await page.locator(".ins-live-readout .ins-srow-tally").evaluate((cell) => {
+        const number = cell.querySelector("b")!;
+        const label = cell.querySelector(".ins-label")!;
+        const row = cell.closest(".ins-srow")!.getBoundingClientRect();
+        const style = getComputedStyle(number);
+        const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize);
+        return {
+          text: (number.textContent ?? "").trim(),
+          overflow: cell.scrollWidth - cell.clientWidth,
+          lines: Math.round(number.getBoundingClientRect().height / line),
+          labelRight: label.getBoundingClientRect().right,
+          rowRight: row.right,
+          rowTop: row.top,
+          cellTop: cell.getBoundingClientRect().top,
+          cellWidth: cell.clientWidth,
+        };
+      });
+      assert.equal(tally.text, "1 / 9", where);
+      assert(tally.overflow <= 0, `${where}: the tally cell overflows by ${tally.overflow}px (${tally.cellWidth}px wide)`);
+      assert.equal(tally.lines, 1, `${where}: "${tally.text}" wraps onto ${tally.lines} lines`);
+      assert(tally.labelRight <= tally.rowRight + 0.5, `${where}: the tally label ends ${Math.round(tally.labelRight - tally.rowRight)}px past the row`);
+      if (viewport.width >= 1000) assert(Math.abs(tally.cellTop - tally.rowTop) < 2, `${where}: the tally sits beside the stamp`);
+    }
+    assert.equal(requests.verdicts.length, 2);
+    assert.deepEqual(requests.blocked, []);
+    await context.close();
+  }
+  summary.push("BLOCK and 422 refusal readouts at 1440 and 390px: \"1 / 9\" stays one line inside the tally cell, beside the stamp");
+
   /* The listing 404 points to the index search. */
   {
     const { context, page, requests } = await open(browser, { width: 390, height: 844, scheme: "light" });
@@ -548,7 +639,7 @@ try {
   summary.push(`${missingPath.slice(0, 16)}…: 404 inside the shell with the index search`);
 
   console.log(summary.map((line) => `  ${line}`).join("\n"));
-  console.log("[instrument-browser-test] passed: overflow, focus rings on paper and faceplate, 44px targets, heading outline, phone form position and /#check landing, empty URL field, reduced-motion scroll, /check method round-trip and scroll hint, 404 search");
+  console.log("[instrument-browser-test] passed: overflow, focus rings on paper and faceplate, 44px targets, heading outline, phone form position and /#check landing, empty URL field, reduced-motion scroll, /check method round-trip and scroll hint, BLOCK and refusal tally, 404 search");
 } finally {
   await browser.close();
 }

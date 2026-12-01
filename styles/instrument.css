@@ -1267,6 +1267,18 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   font-size: 26px;
   font-weight: 600;
   line-height: 1;
+  /* "1 / 9" is one figure: it never breaks across lines. */
+  white-space: nowrap;
+}
+
+/* From 1000px up the verdict column is a fixed 340px. At 40px the BLOCK stamp
+   left the tally about 90px, too little for "1 / 9" and its label, so the
+   stamp gives way in that column. */
+@media (min-width: 1000px) {
+  .ins-srow .ins-stamp {
+    font-size: 32px;
+    letter-spacing: 0.06em;
+  }
 }
 
 .ins-headline {
