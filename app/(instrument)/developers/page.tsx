@@ -2,7 +2,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CodeBlock } from "@/components/instrument/code-block";
-import { INTEGRATION_SNIPPETS, MCP_URL, VERDICT_URL } from "@/components/instrument/integration-snippets";
+import {
+  GUARD_INSTALL,
+  GUARD_MIN_VERSION,
+  INTEGRATION_SNIPPETS,
+  MCP_URL,
+  VERDICT_URL,
+} from "@/components/instrument/integration-snippets";
 import {
   CONDITION_SENTENCE,
   PASS_DOES_NOT_MEAN,
@@ -84,12 +90,24 @@ export default function DevelopersPage() {
       </section>
 
       <section className="ins-sec" aria-labelledby="dev-npm-heading">
-        <SectionHeader n="02" id="dev-npm-heading" title="npm guard · veyra-trust-guard" meta="wraps fetch · you still sign" />
+        <SectionHeader
+          n="02"
+          id="dev-npm-heading"
+          title="npm guard · veyra-trust-guard"
+          meta={`version ${GUARD_MIN_VERSION} or later · your client still signs`}
+        />
         <div className="ins-dev-grid">
           <div className="ins-prose">
             <p>
               The guard wraps <code>fetch</code>. When a seller answers HTTP 402, it asks the preflight first and
               throws <code>VeyraBlockedError</code> before your x402 client signs anything if the result is block.
+            </p>
+            <p className="ins-version-note" role="note">
+              <span className="ins-label">Version</span>
+              Install it pinned: <code>{GUARD_INSTALL}</code>. Until {GUARD_MIN_VERSION} is on npm that install fails
+              rather than resolve an older release. Do not use 0.1.0: it returns the seller&rsquo;s 402 unfiltered and
+              treats refusals as &ldquo;Veyra unavailable&rdquo;, so with <code>onVeyraUnavailable: &quot;allow&quot;</code>{" "}
+              a refusal lets the seller&rsquo;s raw 402 through.
             </p>
             <h3>What blocks</h3>
             <p>
@@ -104,9 +122,9 @@ export default function DevelopersPage() {
             </p>
             <h3>The filtered 402</h3>
             <p>
-              From version 0.1.1, on a pass the guard hands your client a rebuilt 402 that holds only the accept the
-              preflight evaluated (<code>preflight.offer</code>): same scheme, network, asset, payee and amount. If no
-              accept matches, it blocks with <code>challenge_mismatch</code>.
+              From version {GUARD_MIN_VERSION}, on a pass the guard hands your client a rebuilt 402 that holds only the
+              accept the preflight evaluated (<code>preflight.offer</code>): same scheme, network, asset, payee and
+              amount. If no accept matches, it blocks with <code>challenge_mismatch</code>.
             </p>
           </div>
           <CodeBlock code={npm.code} language={npm.language} label="veyra-trust-guard example" />

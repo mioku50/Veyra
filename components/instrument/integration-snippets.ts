@@ -24,12 +24,25 @@ export type IntegrationSnippet = {
   eyebrow: string;
   title: string;
   body: string;
+  /** A version or scope caveat shown under the body. */
+  note?: string;
   language: string;
   code: string;
 };
 
 export const MCP_URL = `${SNIPPET_ORIGIN}/api/mcp`;
 export const VERDICT_URL = `${SNIPPET_ORIGIN}/api/x402/v1/verdict`;
+
+/**
+ * The guard release with the filtered 402 and refusals as blocks. The install
+ * line is pinned to it, so until it is on npm an install fails instead of
+ * resolving 0.1.0, which hands the client the seller's 402 unfiltered and
+ * treats a refusal as if the preflight were unavailable.
+ */
+export const GUARD_MIN_VERSION = "0.2.0";
+export const GUARD_INSTALL = `npm install veyra-trust-guard@^${GUARD_MIN_VERSION}`;
+export const GUARD_OLD_VERSION_WARNING =
+  "Do not use 0.1.0: it returns the seller’s 402 unfiltered and treats refusals as “Veyra unavailable”.";
 
 export const INTEGRATION_SNIPPETS: readonly IntegrationSnippet[] = [
   {
@@ -46,15 +59,16 @@ export const INTEGRATION_SNIPPETS: readonly IntegrationSnippet[] = [
     tab: "npm guard",
     eyebrow: "npm · veyra-trust-guard",
     title: "Stop on a block before signing",
-    body: "Wraps fetch. On an HTTP 402 it asks Veyra first and throws VeyraBlockedError before your x402 client signs when the preflight blocks, or when Veyra cannot be reached (the default).",
+    body: "Wraps fetch. On an HTTP 402 it asks Veyra first and throws VeyraBlockedError before your x402 client signs when the preflight blocks or refuses, or when Veyra cannot be reached (the default).",
+    note: `From version ${GUARD_MIN_VERSION}, on a pass it hands your client only the accept the preflight evaluated. ${GUARD_OLD_VERSION_WARNING}`,
     language: "typescript",
     code: [
-      "// npm install veyra-trust-guard",
+      `// ${GUARD_INSTALL}`,
       'import { createGuardedFetch } from "veyra-trust-guard";',
       "",
       "const guardedFetch = createGuardedFetch({ budgetUsdc: 0.25 });",
       "// Hand guardedFetch to your x402 client.",
-      "// You still review and sign each payment.",
+      "// Your x402 client still signs, under your own rules.",
     ].join("\n"),
   },
   {

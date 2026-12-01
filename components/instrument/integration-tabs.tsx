@@ -73,6 +73,7 @@ export function IntegrationTabs({ maxBudget }: { maxBudget: number }) {
             {snippet.body}
             {snippet.id === "rest" ? ` The maximum is ${maxBudget} USDC.` : null}
           </p>
+          {snippet.note ? <p className="ins-tab-note">{snippet.note}</p> : null}
           <CodeBlock code={snippet.code} language={snippet.language} label={`${snippet.tab} example`} />
         </div>
       ))}

@@ -1008,6 +1008,15 @@ body:has([data-surface="instrument"][data-theme="dark"]) {
   font-size: 14px;
 }
 
+/* A version or scope caveat under a tab's body. */
+.ins-tabpanel > p.ins-tab-note {
+  padding: 8px 10px;
+  border-left: 3px solid var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
+  font-size: 13px;
+}
+
 .ins-code {
   min-width: 0;
   border: 1px solid var(--rule-2);
@@ -2378,6 +2387,19 @@ ul.ins-prose {
 }
 
 .ins-allowlist-warning .ins-label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+/* The guard's version caveat on /developers. */
+.ins-prose .ins-version-note {
+  padding: 10px 12px;
+  border-left: 3px solid var(--ink);
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.ins-version-note .ins-label {
   display: block;
   margin-bottom: 4px;
 }
