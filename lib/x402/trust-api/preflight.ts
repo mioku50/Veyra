@@ -20,19 +20,24 @@ import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../../wallet/arc.
  * - Each offer is keyed by lowercased payTo, lowercased asset, scheme and
  *   amount (plain decimal normalised, anything else kept as written). More than
  *   one distinct key trips the check, and the detail names the offers.
- * - An Arc accept whose payee or amount cannot be read is never dropped. That
- *   covers a missing amount, an amount that is not a string or number, a payee
- *   that is not a 20-byte hex address, and amount and maxAmountRequired that
- *   state different figures (a v2 client signs one, a v1 client the other). It
- *   trips multiple_arc_offers, even when it is the only Arc accept, and so does
- *   a PAYMENT-REQUIRED header or body that cannot be read as a challenge.
+ * - An Arc accept whose payee, amount or window cannot be read is never
+ *   dropped. That covers a missing amount, an amount that is not a string or
+ *   number, a payee that is not a 20-byte hex address, amount and
+ *   maxAmountRequired that state different figures (a v2 client signs one, a
+ *   v1 client the other), and a maxTimeoutSeconds that is not a whole number of
+ *   seconds above 0 written as a JSON number (a client adds it to the current
+ *   time; written as text it is joined instead, and the window signed is not
+ *   the one read). It trips multiple_arc_offers, even when it is the only Arc
+ *   accept, and so does a PAYMENT-REQUIRED header or body that cannot be read
+ *   as a challenge. Alone, such an accept is never scored either: the verdict
+ *   is then a 422 arc_mainnet_not_offered refusal that names it.
  *   multiple_arc_offers was chosen over challenge_unparseable because the
  *   accept that was read is still evaluated: the later checks keep their
  *   measurements instead of reading "precondition failed", and the detail
  *   names what could not be read.
  * - `offer` stays the single Arc mainnet USDC "exact" accept with a plain
- *   decimal amount that was scored. When an accept states two figures it is
- *   priced at the larger, never the smaller.
+ *   decimal amount and a readable window that was scored. When an accept
+ *   states two figures it is priced at the larger, never the smaller.
  */
 export const PREFLIGHT_BLOCKING_CODES = [
   "endpoint_unreachable",

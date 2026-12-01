@@ -8,6 +8,7 @@ import {
   parseProbeMethod,
   readAccept,
   readX402Challenge,
+  sellerSeconds,
   selectBaselineAccept,
   TrustApiError,
   type ObservedAccept,
@@ -64,14 +65,35 @@ function isArcPaymentOption(accept: ObservedAccept): boolean {
     && accept.payTo.toLowerCase() !== zeroAddress;
 }
 
-/** Constrain the scored probe as well as the initial read. A different asset on
- * the same chain must never supply the USDC price, even for the same payee. */
-export function arcPaymentOptions(accepts: Record<string, unknown>[]): Record<string, unknown>[] {
+/**
+ * What the public verdict scores: an Arc mainnet USDC "exact" offer whose
+ * window a client signs as it is read, a whole number of seconds written as a
+ * JSON number (see sellerSeconds). Any other window leaves the accept
+ * unscored, and the offer census counts it as an offer that cannot be read.
+ */
+function isScorableArcOffer(accept: ObservedAccept): boolean {
+  return isArcPaymentOption(accept) && accept.maxTimeoutSeconds !== null;
+}
+
+function cheapestFirst(accepts: Record<string, unknown>[], keep: (accept: ObservedAccept) => boolean): Record<string, unknown>[] {
   return accepts
     .map((raw) => ({ raw, accept: readAccept(raw) }))
-    .filter(({ accept }) => isArcPaymentOption(accept))
+    .filter(({ accept }) => keep(accept))
     .sort((a, b) => (a.accept.priceUsdc ?? 0) - (b.accept.priceUsdc ?? 0))
     .map(({ raw }) => raw);
+}
+
+/** The Arc mainnet USDC accepts the Arc index compares with a listing. A
+ *  different asset on the same chain must never supply the USDC price, even
+ *  for the same payee. */
+export function arcPaymentOptions(accepts: Record<string, unknown>[]): Record<string, unknown>[] {
+  return cheapestFirst(accepts, isArcPaymentOption);
+}
+
+/** What the public verdict may score, in the initial read and in the scored
+ *  probe alike (see isScorableArcOffer). */
+export function scorableArcOffers(accepts: Record<string, unknown>[]): Record<string, unknown>[] {
+  return cheapestFirst(accepts, isScorableArcOffer);
 }
 
 export type ArcOfferPair = { payTo: string; amountAtomic: string };
@@ -161,9 +183,18 @@ function arcOfferFrom(raw: Record<string, unknown>, x402Version: number | null):
   const payTo = text(raw.payTo);
   const readablePayTo = /^0x[0-9a-f]{40}$/.test(payTo) ? payTo : "";
   const amount = readAcceptAmount(raw, x402Version);
+  /* The window a client signs is now + maxTimeoutSeconds (see sellerSeconds). */
+  const window = raw.maxTimeoutSeconds === undefined || raw.maxTimeoutSeconds === null
+    ? "that states no maxTimeoutSeconds"
+    : sellerSeconds(raw.maxTimeoutSeconds) !== null
+      ? null
+      : typeof raw.maxTimeoutSeconds === "string"
+        ? "whose maxTimeoutSeconds is text, not a number"
+        : "whose maxTimeoutSeconds is not a whole number of seconds above 0";
   const problems = [
     ...(readablePayTo ? [] : [payTo ? "whose payee is not an address" : "that names no payee"]),
     ...(amount.readable ? [] : [amount.reason === "states no amount" ? "that states no amount" : `whose ${amount.reason}`]),
+    ...(window ? [window] : []),
   ];
   const subject = readablePayTo ? `an Arc accept to ${readablePayTo}` : "an Arc accept";
   return {
@@ -179,9 +210,9 @@ function arcOfferFrom(raw: Record<string, unknown>, x402Version: number | null):
  * Every Arc mainnet accept a client could be asked to sign, from the
  * PAYMENT-REQUIRED header and the body together, whatever its scheme, asset,
  * amount notation or address checksum, and whatever type its network is
- * written as (see clientReadText). An accept whose payee or amount cannot be
- * read, and a channel that cannot be read at all, are kept as unreadable
- * offers rather than dropped: the preflight blocks on them.
+ * written as (see clientReadText). An accept whose payee, amount or window
+ * cannot be read, and a channel that cannot be read at all, are kept as
+ * unreadable offers rather than dropped: the preflight blocks on them.
  */
 export function arcOffersIn(
   channels: ChallengeChannels | null | undefined,
@@ -250,7 +281,7 @@ export async function readPublicArcChallenge(input: {
     saw402 = true;
     sawAccepts ||= challenge.accepts.length > 0;
     offeredNetworks.push(...challenge.accepts.map((accept) => accept.network));
-    const accept = selectBaselineAccept(challenge.accepts.filter(isArcPaymentOption));
+    const accept = selectBaselineAccept(challenge.accepts.filter(isScorableArcOffer));
     if (accept) {
       return { method, accept, docsUrl: challenge.docsUrl, arcOffers: arcOffersIn(challenge.channels) };
     }

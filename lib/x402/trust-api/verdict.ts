@@ -14,7 +14,7 @@ import {
   type PreflightRefState,
   type VerdictPreflight,
 } from "./preflight.ts";
-import { arcOffersIn, arcPaymentOptions, readPublicArcChallenge } from "./public-probe.ts";
+import { arcOffersIn, readPublicArcChallenge, scorableArcOffers } from "./public-probe.ts";
 import { getAddress, isAddress, zeroAddress, type Hex } from "viem";
 import { BRAND } from "../../brand.ts";
 import { hashCanonical } from "../../counterparty-selection/canonical.ts";
@@ -698,7 +698,7 @@ export async function computeTrustApiVerdict(input: {
     fetchImpl: sellerFetch,
     now,
     filterAccepts: (accepts) => {
-      probeAccepts = publicChallenge ? arcPaymentOptions(accepts) : accepts;
+      probeAccepts = publicChallenge ? scorableArcOffers(accepts) : accepts;
       return probeAccepts;
     },
     observeChannels: (channels) => { probeChannels = channels; },

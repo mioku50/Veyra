@@ -175,12 +175,15 @@ export function sellerText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-/** maxTimeoutSeconds from a JSON number or plain decimal text, else null. */
-function sellerSeconds(value: unknown): number | null {
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return /^\d{1,15}(\.\d{1,6})?$/.test(trimmed) ? Number(trimmed) : null;
+/**
+ * maxTimeoutSeconds when it is a whole number of seconds above 0 written as a
+ * JSON number, else null. An x402 client adds it to the current time
+ * (@x402/evm builds validBefore as now + maxTimeoutSeconds). Written as text,
+ * the + joins instead of adding, and the window signed is not the one read
+ * here. A fraction or an unsafe integer gives no whole second to sign.
+ */
+export function sellerSeconds(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
 /**

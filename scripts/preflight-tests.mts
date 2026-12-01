@@ -1168,9 +1168,49 @@ test("readAccept reads scheme, network, asset and payTo only from strings, and n
     assert.doesNotThrow(() => readAccept({ ...arcAccept(payToA, "100000"), [field]: poison }), field);
   }
   assert.doesNotThrow(() => readAccept({ ...arcAccept(payToA, "100000"), extra: { name: poison } }));
-  assert.equal(readAccept({ ...arcAccept(payToA, "100000"), maxTimeoutSeconds: "60" }).maxTimeoutSeconds, 60);
+  /* Text is not a window: a client adds maxTimeoutSeconds to the current time,
+     and "60" would be joined to it, not added (A3-T1 below). */
+  assert.equal(readAccept({ ...arcAccept(payToA, "100000"), maxTimeoutSeconds: "60" }).maxTimeoutSeconds, null);
   assert.equal(readAccept({ ...arcAccept(payToA, "100000"), maxTimeoutSeconds: [60] }).maxTimeoutSeconds, null);
   assert.equal(readAccept({ ...arcAccept(payToA, "100000"), maxTimeoutSeconds: null }).maxTimeoutSeconds, null);
+  assert.equal(readAccept({ ...arcAccept(payToA, "100000"), maxTimeoutSeconds: 60 }).maxTimeoutSeconds, 60);
+});
+
+test("A3-T1: an Arc accept whose maxTimeoutSeconds is not a whole JSON number of seconds is never scored, and is an offer the census cannot read", async () => {
+  /* @x402/evm signs validBefore = now + maxTimeoutSeconds. The text "60" is
+     joined, not added, so what is signed is not the 60 s window read here. */
+  const cases: Array<[string, unknown]> = [
+    ["text", "60"], ["missing", undefined], ["null", null], ["a fraction", 60.5], ["zero", 0], ["negative", -60],
+    ["a list", [60]], ["an unsafe integer", 2 ** 60],
+  ];
+  for (const [label, window] of cases) {
+    const odd = { ...arcAccept(payToA, "100000"), maxTimeoutSeconds: window };
+    assert.equal(readAccept(odd).maxTimeoutSeconds, null, label);
+    // Alone there is nothing to score: a refusal that names the accept.
+    setByoaClientForTesting(fakeDb({}));
+    try {
+      await assert.rejects(verdictFor(async () => challenge402([odd])), (error: unknown) => {
+        assert(error instanceof TrustApiError, label);
+        assert.equal(error.code, "arc_mainnet_not_offered", label);
+        assert.equal(error.preflight?.result, "block", label);
+        assert.match(error.preflight?.blocking[0]?.detail ?? "", /maxTimeoutSeconds/, label);
+        return true;
+      });
+    } finally {
+      setByoaClientForTesting(null);
+    }
+    // Beside a readable offer from the same payee and amount it is a second offer, one that cannot be read.
+    const out = await quietVerdict(async () => challenge402([odd, arcAccept(payToA, "100000")]));
+    assertPreflightInvariants(out.preflight, label);
+    assert.deepEqual(out.preflight.blocking.map((signal) => signal.code), ["multiple_arc_offers"], label);
+    assert.equal(offersSignal(out.preflight).meta?.unreadable, 1, label);
+    assert.match(offersSignal(out.preflight).detail, /maxTimeoutSeconds/, label);
+    assert.equal(out.preflight.offer?.maxTimeoutSeconds, 60, `${label}: the offer scored is the readable one`);
+  }
+  // A whole number of seconds is scored, and the offer names it.
+  const week = await quietVerdict(async () => challenge402([{ ...arcAccept(payToA, "100000"), maxTimeoutSeconds: 604900 }]));
+  assert.equal(week.preflight.result, "pass");
+  assert.equal(week.preflight.offer?.maxTimeoutSeconds, 604900);
 });
 
 test("clientReadText reads a seller value the way a JavaScript client coerces it, without calling it", () => {
