@@ -7,6 +7,8 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Live](https://img.shields.io/badge/live-agent--commerce--six.vercel.app-7b6cff.svg)](https://agent-commerce-six.vercel.app)
 
+[![Veyra Trust MCP server](https://mcprush.com/badge/veyra-trust-mcp/card.svg)](https://mcprush.com/to/veyra-trust-mcp?ref=badge)
+
 > ## Veyra decides. Circle pays.
 >
 > **Before an agent spends USDC, Veyra decides whether it should pay, whom, and how much.**
