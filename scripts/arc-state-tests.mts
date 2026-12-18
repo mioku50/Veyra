@@ -529,3 +529,15 @@ test("changes since the prior snapshot compare with a baseline check before it, 
   assert.match(sql, /'complete'/);
   assert.match(sql, /interval '72 hours'/);
 });
+
+test("monthly snapshot route enforces CRON_SECRET and calls insert-only writer", () => {
+  const route = readFileSync(resolve(REPO_ROOT, "app/api/internal/discovery/arc-state-snapshot/route.ts"), "utf8");
+  assert.match(route, /timingSafeEqual/);
+  assert.match(route, /process\.env\.CRON_SECRET/);
+  assert.match(route, /readLiveArcStateReport/);
+  assert.match(route, /saveMonthlyArcStateSnapshot/);
+  const workflow = readFileSync(resolve(REPO_ROOT, ".github/workflows/arc-state-snapshot.yml"), "utf8");
+  assert.match(workflow, /\/api\/internal\/discovery\/arc-state-snapshot/);
+  assert.match(workflow, /--fail-with-body/);
+  assert.match(workflow, /Sec-GPC: 1/);
+});

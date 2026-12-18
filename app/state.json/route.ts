@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json(payload, {
     status: 200,
     headers: {
-      "Cache-Control": "public, max-age=600, stale-while-revalidate=600",
+      "Cache-Control": "public, max-age=300, stale-while-revalidate=60",
     },
   });
 }

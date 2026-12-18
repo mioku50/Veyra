@@ -31,6 +31,27 @@ jobs:
         run: |
           set -euo pipefail
           test -n "${CRON_SECRET}" || { echo "CRON_SECRET is required"; exit 1; }
-          curl --silent --show-error --fail-with-body --max-time 300 \
-            --request POST --header "authorization: Bearer ${CRON_SECRET}" \
-            "${BASE_URL}/api/internal/discovery/arc-index?mode=${MODE}"
+          if [ "${MODE}" = "checks" ]; then
+            # Run up to 4 sequential batches per scheduled trigger so check
+            # coverage stays ahead of catalogue growth even when GitHub Actions
+            # delays hourly cron triggers. Stop early when a batch claims fewer
+            # than the 72-row lease cap.
+            for batch in 1 2 3 4; do
+              body="$(curl --silent --show-error --fail-with-body --max-time 300 \
+                --request POST \
+                --header "authorization: Bearer ${CRON_SECRET}" \
+                --header "Sec-GPC: 1" \
+                "${BASE_URL}/api/internal/discovery/arc-index?mode=checks")"
+              echo "batch ${batch}: ${body}"
+              claimed="$(printf '%s' "${body}" | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(Number(d.claimed ?? 0));')"
+              if [ "${claimed}" -lt 72 ]; then
+                break
+              fi
+            done
+          else
+            curl --silent --show-error --fail-with-body --max-time 300 \
+              --request POST \
+              --header "authorization: Bearer ${CRON_SECRET}" \
+              --header "Sec-GPC: 1" \
+              "${BASE_URL}/api/internal/discovery/arc-index?mode=${MODE}"
+          fi

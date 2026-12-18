@@ -31,13 +31,13 @@ export const BAZAAR_DISCOVERY_URL = "https://api.cdp.coinbase.com/platform/v2/x4
 export const CATALOGUE_LIMITS = {
   circlePageSize: 200,
   circleMaxPages: 5,
-  circleIndexMaxPages: 20,
+  circleIndexMaxPages: 40,
   circleIndexRetries: 2,
   circleIndexRetryWaitMs: 65_000,
   circleIndexBackoffMs: 10_000,
   bazaarPageSize: 1_000,
   bazaarMaxPages: 20,
-  bazaarIndexMaxPages: 60,
+  bazaarIndexMaxPages: 100,
   timeoutMs: 30_000,
 } as const;
 

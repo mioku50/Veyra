@@ -1,0 +1,31 @@
+name: Monthly State of Arc x402 Snapshot
+
+on:
+  schedule:
+    - cron: "15 4 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arc-state-snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      BASE_URL: ${{ vars.VEYRA_BASE_URL || 'https://agent-commerce-six.vercel.app' }}
+    steps:
+      - name: Capture monthly State of Arc x402 snapshot
+        run: |
+          set -euo pipefail
+          test -n "${CRON_SECRET}" || { echo "CRON_SECRET is required"; exit 1; }
+          curl --silent --show-error --fail-with-body --max-time 120 \
+            --request POST \
+            --header "authorization: Bearer ${CRON_SECRET}" \
+            --header "Sec-GPC: 1" \
+            "${BASE_URL}/api/internal/discovery/arc-state-snapshot"
