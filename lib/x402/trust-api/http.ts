@@ -9,7 +9,7 @@ import { TrustApiError } from "./resource.ts";
 const PUBLIC_MESSAGES: Record<string, string> = {
   resource_required: "A `resource` URL is required.",
   resource_not_a_url: "`resource` must be an absolute URL.",
-  resource_scheme_unsupported: "`resource` must be an http or https URL.",
+  resource_scheme_unsupported: "`resource` must be an https URL.",
   resource_credentials_unsupported: "`resource` must not contain a username or password.",
   method_unsupported: "`method` must be GET or POST.",
   budget_invalid: "`budgetUsdc` is outside the supported range.",

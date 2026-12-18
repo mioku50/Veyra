@@ -25,6 +25,7 @@ import {
   TrustApiError,
 } from "../lib/x402/trust-api/resource.ts";
 import { readPublicArcChallenge } from "../lib/x402/trust-api/public-probe.ts";
+import { trustApiError } from "../lib/x402/trust-api/http.ts";
 import { computeTrustApiVerdict } from "../lib/x402/trust-api/verdict.ts";
 import { ARC_MAINNET_NETWORK, ARC_MAINNET_USDC_ADDRESS } from "../lib/wallet/arc.ts";
 import { TRUST_API_PRICING } from "../lib/x402/trust-api/pricing.ts";
@@ -209,6 +210,15 @@ await assert.rejects(readPublicArcChallenge({
   resource: "http://api.example.com/search", method: "GET",
   fetchImpl: async () => { throw new Error("non-HTTPS URL reached the transport"); },
 }), (e: unknown) => e instanceof TrustApiError && e.code === "resource_scheme_unsupported");
+
+{
+  const res = trustApiError(new TrustApiError("resource_scheme_unsupported", 400, "Use an HTTPS resource URL."));
+  assert.equal(res.status, 400);
+  const body = await res.json() as { error: { code: string; message: string } };
+  assert.equal(body.error.code, "resource_scheme_unsupported");
+  assert.match(body.error.message, /\bhttps\b/i);
+  assert.doesNotMatch(body.error.message, /\bhttp or https\b/i);
+}
 
 
 methods.length = 0;

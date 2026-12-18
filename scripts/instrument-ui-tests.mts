@@ -228,8 +228,8 @@ const LIGHT = {
 };
 const DARK = {
   paper: "#0d0e0c", ink: "#edede7", "ink-3": "#9a9b93", field: "#76776f", pass: "#5ccb8d", block: "#ff8a7e",
-  // The faceplate inverts in dark mode.
-  face: "#edede7", "face-ink": "#0d0e0c",
+  // Dark mode uses an elevated charcoal faceplate instead of a glaring light slab.
+  face: "#1c1d19", "face-ink": "#edede7",
 };
 
 const light = block('[data-surface="instrument"] {');
@@ -271,7 +271,7 @@ assert(/prefers-reduced-motion: no-preference\)\s*{\s*\.ins-live/.test(css), "th
 assert(/\[data-surface="instrument"\] :focus-visible\s*{\s*outline: 2px solid var\(--ink\)/.test(css), "2px ink focus ring");
 
 /* ── 44px targets in the shell ── */
-for (const selector of [".ins-tap {", ".ins-btn {", ".ins-links a {", ".ins-menu > summary {", ".ins-footer li a {", ".ins-brand {"]) {
+for (const selector of [".ins-tap {", ".ins-btn {", ".ins-links a {", ".ins-theme-btn {", ".ins-menu > summary {", ".ins-footer li a {", ".ins-brand {"]) {
   assert(/min-height: (4[4-9]|[5-9]\d)px/.test(block(selector)), `${selector} must be at least 44px tall`);
 }
 assert(/min-height: (4[4-9]|[5-9]\d)px/.test(block(".ins-menu-drop a {")), "menu entries are at least 44px tall");

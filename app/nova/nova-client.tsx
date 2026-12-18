@@ -3880,7 +3880,7 @@ function Notice({ tone, children }: { tone: "error" | "warn"; children: React.Re
 function Footer() {
   return (
     <footer className="mt-10 border-t border-border pt-6 text-xs text-muted-foreground">
-      <span className="font-mono">{BRAND.name}</span> decides what is worth paying for. Circle pays.
+      <span className="font-mono">{BRAND.name}</span> monitors Arc sources and asks before any spend. Every payment stays in your own wallet.
     </footer>
   );
 }

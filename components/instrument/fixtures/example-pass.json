@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-01T18:30:57.000Z",
+  "capturedAt": "2026-12-18T05:45:53.000Z",
   "source": "POST https://agent-commerce-six.vercel.app/api/x402/v1/verdict (production, Sec-GPC: 1), raw body unchanged",
   "request": {
     "resource": "https://api.aisa.one/apis/v2/apollo/labels",
@@ -27,7 +27,7 @@
       "respondedWith402": true,
       "challengeParseable": true,
       "httpStatus": 402,
-      "latencyMs": 501,
+      "latencyMs": 272,
       "integrityScore": 75,
       "catalogDrift": [],
       "criticalFailure": null,
@@ -50,7 +50,7 @@
         "evaluator_verdicts"
       ],
       "statisticalEvidenceAvailable": true,
-      "observations": 30
+      "observations": 45
     },
     "alerts": [],
     "preflight": {
@@ -91,7 +91,7 @@
         {
           "code": "endpoint_unreachable",
           "status": "clear",
-          "measured": "HTTP 402 in 501 ms"
+          "measured": "HTTP 402 in 272 ms"
         },
         {
           "code": "no_402_response",
@@ -137,7 +137,7 @@
           "reference": {
             "source": "arc_offer_index",
             "value": "0x8e558e15a0bc6e79b753b7d5db38faf0011a1002",
-            "observedAt": "2026-11-30T14:24:10.586+00:00"
+            "observedAt": "2026-12-17T10:30:03.88+00:00"
           }
         },
         {
@@ -162,15 +162,15 @@
         "maxTimeoutSeconds": 604900
       },
       "meaning": "pass means no concrete reason not to pay was found. It is not an endorsement of the seller and does not test delivery after payment. Veyra never pays and never holds funds; payment happens in your own x402 client under your own rules.",
-      "evaluatedAt": "2026-12-01T18:30:56.875Z"
+      "evaluatedAt": "2026-12-18T05:45:53.252Z"
     },
     "reasons": [
       "NO_REPUTATION_DATA"
     ],
-    "explanation": "https://api.aisa.one answers a conformant challenge at integrity 75/100, with 30 observation(s) on record and 50% evidence coverage. The quote is within your budget; exposure at this quote is at most 0.100000 USDC. Veyra does not pay: your own x402 client does, under your own rules.",
-    "evidenceHash": "0x1285d4b10679f638c9c549562572027c25086d89264a990ed2441ecbc7ffbc9b",
-    "issuedAt": "2026-12-01T18:30:56.875Z",
-    "expiresAt": "2026-12-01T18:35:56.875Z",
+    "explanation": "https://api.aisa.one answers a conformant challenge at integrity 75/100, with 45 observation(s) on record and 50% evidence coverage. The quote is within your budget; exposure at this quote is at most 0.100000 USDC. Veyra does not pay: your own x402 client does, under your own rules.",
+    "evidenceHash": "0xda59a69c4b9e5e25d49b34cd33119949b0325a537b204009324df10891967ef4",
+    "issuedAt": "2026-12-18T05:45:53.252Z",
+    "expiresAt": "2026-12-18T05:50:53.252Z",
     "signed": false,
     "clearance": null,
     "upgrade": {
