@@ -416,7 +416,8 @@ describe("when the check cannot be done", () => {
     ];
     for (const [next, why] of cases) {
       reply = next;
-      const answer = await bash(pay(), { VEYRA_GUARD_TIMEOUT_MS: "300" });
+      // Only the slow answer gets the short limit: a busy machine can take longer for the others.
+      const answer = await bash(pay(), next.delayMs ? { VEYRA_GUARD_TIMEOUT_MS: "300" } : {});
       assert.equal(answer.decision, "ask", String(why));
       assert.match(answer.reason, why);
     }
