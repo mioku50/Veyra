@@ -1,0 +1,24 @@
+name: Check my endpoint
+description: You sell an x402 endpoint on Arc and want to know what buyers' agents see.
+title: "Check: "
+labels: [endpoint]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: Endpoint URL
+      placeholder: https://api.example.com/v1/price
+    validations:
+      required: true
+  - type: dropdown
+    id: method
+    attributes:
+      label: HTTP method
+      options: [GET, POST]
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to know?
+      description: Please do not paste keys or tokens. Issues are public.

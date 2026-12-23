@@ -1,0 +1,14 @@
+{
+  "name": "veyra-pay-guard",
+  "displayName": "Veyra Pay Guard",
+  "version": "0.1.1",
+  "description": "Checks an x402 payment with Veyra before the command that makes it runs. Covers the Circle CLI and x402 MCP tools; checks the Arc mainnet USDC offer.",
+  "author": {
+    "name": "Veyra",
+    "url": "https://github.com/mioku50/Veyra"
+  },
+  "homepage": "https://github.com/mioku50/Veyra/tree/main/plugins/veyra-pay-guard",
+  "repository": "https://github.com/mioku50/Veyra",
+  "license": "Apache-2.0",
+  "keywords": ["x402", "usdc", "arc", "payments", "circle", "agents"]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "veyra",
+  "description": "Veyra plugins for coding agents that pay x402 endpoints.",
+  "owner": {
+    "name": "Veyra",
+    "url": "https://github.com/mioku50/Veyra"
+  },
+  "plugins": [
+    {
+      "name": "veyra-pay-guard",
+      "source": "./plugins/veyra-pay-guard",
+      "description": "Checks an x402 payment with Veyra before the command that makes it runs.",
+      "category": "payments"
+    }
+  ]
+}

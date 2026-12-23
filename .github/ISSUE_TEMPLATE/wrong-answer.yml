@@ -1,0 +1,23 @@
+name: Wrong answer or bug
+description: A check said something wrong, or the plugin or the npm guard misbehaved.
+labels: [bug]
+body:
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options: [Plugin in Claude Code, Plugin in Codex, MCP server, npm guard, Website]
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the endpoint URL and the message you got. Remove keys and wallet secrets. For a security problem, do not write here; see SECURITY.md.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: plugin 0.1.1, Claude Code 2.1.354, Node 22

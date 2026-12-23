@@ -1,0 +1,23 @@
+{
+  "name": "veyra-public",
+  "private": true,
+  "description": "Check an x402 seller before your AI agent pays it.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "npm run test:plugin && npm run test:guard",
+    "test:plugin": "node --experimental-transform-types --no-warnings --test scripts/pay-guard-plugin-tests.mts",
+    "test:guard": "node --experimental-transform-types --no-warnings --test scripts/x402-guard-tests.mts",
+    "build": "tsc -p sdk/x402-guard/tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^25.4.0",
+    "@x402/core": "2.6.0",
+    "@x402/evm": "2.6.0",
+    "typescript": "^5.9.3",
+    "viem": "^2.47.1"
+  }
+}

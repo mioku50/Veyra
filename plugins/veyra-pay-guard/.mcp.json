@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "veyra-trust": {
+      "type": "http",
+      "url": "https://agent-commerce-six.vercel.app/api/mcp"
+    }
+  }
+}
